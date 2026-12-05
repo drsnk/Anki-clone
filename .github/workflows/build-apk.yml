@@ -1,0 +1,118 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Compile Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses & Install SDK 35
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Normalize AI Studio Config for Public Maven & AGP
+        run: |
+          # 1. Remove any duplicate default .webp launcher icons if custom .png icons exist
+          if ls app/src/main/res/mipmap-*/ic_launcher.png >/dev/null 2>&1; then
+            rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
+          fi
+
+          # 2. Ensure .env exists for Secrets Gradle Plugin
+          if [ ! -f .env ]; then
+            cp .env.example .env || touch .env
+          fi
+
+          # 3. Generate debug.keystore required by signingConfigs.debugConfig if not committed
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          # 4. Map AI Studio internal container versions to public Maven Central / Google Maven releases
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
+
+          toml_path = Path("gradle/libs.versions.toml")
+          if toml_path.exists():
+              text = toml_path.read_text()
+              replacements = {
+                  r'agp\s*=\s*"[^"]+"': 'agp = "8.7.3"',
+                  r'kotlin\s*=\s*"[^"]+"': 'kotlin = "2.1.10"',
+                  r'googleDevtoolsKsp\s*=\s*"[^"]+"': 'googleDevtoolsKsp = "2.1.10-1.0.31"',
+                  r'coreKtx\s*=\s*"[^"]+"': 'coreKtx = "1.15.0"',
+                  r'junitVersion\s*=\s*"[^"]+"': 'junitVersion = "1.2.1"',
+                  r'espressoCore\s*=\s*"[^"]+"': 'espressoCore = "3.6.1"',
+                  r'robolectric\s*=\s*"[^"]+"': 'robolectric = "4.14.1"',
+                  r'firebaseBom\s*=\s*"[^"]+"': 'firebaseBom = "33.9.0"',
+                  r'googleServices\s*=\s*"[^"]+"': 'googleServices = "4.4.2"',
+              }
+              for pattern, repl in replacements.items():
+                  text = re.sub(pattern, repl, text)
+              toml_path.write_text(text)
+
+          app_gradle_path = Path("app/build.gradle.kts")
+          if app_gradle_path.exists():
+              gradle_text = app_gradle_path.read_text()
+              gradle_text = re.sub(
+                  r'compileSdk\s*\{[^}]*\{[^}]*\}[^}]*\}',
+                  'compileSdk = 35',
+                  gradle_text
+              )
+              gradle_text = re.sub(
+                  r'targetSdk\s*=\s*\d+',
+                  'targetSdk = 35',
+                  gradle_text
+              )
+              app_gradle_path.write_text(gradle_text)
+
+          props_path = Path("gradle.properties")
+          if props_path.exists():
+              props_text = props_path.read_text()
+              props_text = props_text.replace("kotlin.compiler.execution.strategy=in-process", "# kotlin.compiler.execution.strategy=in-process")
+              props_text = props_text.replace("org.gradle.configuration-cache=true", "org.gradle.configuration-cache=false")
+              props_path.write_text(props_text)
+          EOF
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Compiled APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeuDeck-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

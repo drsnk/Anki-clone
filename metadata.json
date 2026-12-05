@@ -1,0 +1,6 @@
+{
+  "name": "NeuDeck",
+  "description": "Neuromorphic Anki-compatible flashcard app supporting .apkg and .colpkg packages and SM-2 spaced repetition.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
