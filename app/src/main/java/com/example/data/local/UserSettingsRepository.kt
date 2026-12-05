@@ -26,7 +26,7 @@ enum class MenuBarSide(val wireValue: String, val label: String) {
     }
 }
 
-val DEFAULT_MENU_BUTTON_ORDER = listOf("decks", "browser", "stats", "settings")
+val DEFAULT_MENU_BUTTON_ORDER = listOf("decks", "add_deck", "search", "browser", "stats", "settings")
 val DEFAULT_STUDY_BUTTON_ORDER = listOf("back", "flip", "again", "hard", "good", "easy")
 
 data class AppSettings(

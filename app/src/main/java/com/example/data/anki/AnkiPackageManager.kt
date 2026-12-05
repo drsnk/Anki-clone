@@ -48,6 +48,41 @@ class AnkiPackageManager(private val context: Context) {
         return if (candidate.exists() && candidate.isFile) candidate else null
     }
 
+    fun savePickedImageToMedia(uri: Uri): String? {
+        return try {
+            val ext = context.contentResolver.getType(uri)
+                ?.substringAfterLast('/')
+                ?.takeIf { it in listOf("png", "jpg", "jpeg", "webp") }
+                ?: "png"
+            val fileName = "io_${System.currentTimeMillis()}.$ext"
+            val destFile = File(mediaRootDir, fileName)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (destFile.exists() && destFile.length() > 0L) fileName else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun ensureBundledDiagramFile(drawableResId: Int, targetFileName: String = "neuro_anatomy_diagram.png"): String? {
+        return try {
+            val destFile = File(mediaRootDir, targetFileName)
+            if (!destFile.exists() || destFile.length() == 0L) {
+                context.resources.openRawResource(drawableResId).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            if (destFile.exists() && destFile.length() > 0L) targetFileName else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun importPackage(uri: Uri): Result<AnkiArchiveResult> = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "anki_import_${System.currentTimeMillis()}")
         try {
@@ -152,6 +187,7 @@ class AnkiPackageManager(private val context: Context) {
                 val crtSec = nowSec - 86400L // collection creation epoch baseline
                 val basicModelId = 1607392319001L
                 val clozeModelId = 1607392319002L
+                val imageOcclusionModelId = 1607392319003L
 
                 val decksJson = JSONObject()
                 val deckIdToLong = mutableMapOf<String, Long>()
@@ -196,7 +232,7 @@ class AnkiPackageManager(private val context: Context) {
                     )
                 }
 
-                val modelsJson = buildDefaultAnkiModelsJson(basicModelId, clozeModelId, nowSec)
+                val modelsJson = buildDefaultAnkiModelsJson(basicModelId, clozeModelId, imageOcclusionModelId, nowSec)
                 val colValues = ContentValues().apply {
                     put("id", 1L)
                     put("crt", crtSec)
@@ -225,23 +261,43 @@ class AnkiPackageManager(private val context: Context) {
                         deckCards.forEachIndexed { index, card ->
                             val nid = noteIdSeq++
                             val cid = cardIdSeq++
+                            val isImageOcclusion = card.noteType == "image_occlusion"
                             val isCloze = card.noteType == "cloze"
-                            val mid = if (isCloze) clozeModelId else basicModelId
+                            val mid = when {
+                                isImageOcclusion -> imageOcclusionModelId
+                                isCloze -> clozeModelId
+                                else -> basicModelId
+                            }
 
                             val imgSuffix = card.mediaFiles.mapNotNull { fileName ->
                                 val f = resolveMediaFile(fileName)
                                 if (f != null) {
                                     mediaFilesToPack.add(f)
-                                    "<br><img src=\"${f.name}\">"
+                                    "<img src=\"${f.name}\">"
                                 } else {
                                     null
                                 }
                             }.joinToString("")
 
-                            val flds = if (isCloze) {
-                                "${card.front}$imgSuffix\u001F${card.back}"
+                            val flds = if (isImageOcclusion) {
+                                val parsedIo = ImageOcclusionHelper.parseFrontPayload(card.front)
+                                val occlusionTokens = parsedIo.rects.joinToString(" ") { it.toAnkiToken() }
+                                val primaryImgTag = card.mediaFiles.firstOrNull()?.let { fileName ->
+                                    val f = resolveMediaFile(fileName)
+                                    if (f != null) {
+                                        mediaFilesToPack.add(f)
+                                        "<img src=\"${f.name}\">"
+                                    } else ""
+                                } ?: ""
+                                listOf(
+                                    occlusionTokens,
+                                    primaryImgTag,
+                                    parsedIo.headerPrompt,
+                                    card.back
+                                ).joinToString("\u001F")
                             } else {
-                                "${card.front}$imgSuffix\u001F${card.back}"
+                                val brImgSuffix = if (imgSuffix.isNotEmpty()) "<br>$imgSuffix" else ""
+                                "${card.front}$brImgSuffix\u001F${card.back}"
                             }
 
                             val noteValues = ContentValues().apply {
@@ -375,6 +431,8 @@ class AnkiPackageManager(private val context: Context) {
     private fun parseAnkiSqlite(dbFile: File): List<ParsedAnkiDeck> {
         val decksMeta = mutableMapOf<String, Pair<String, String>>() // did -> (name, desc)
         val clozeModelIds = mutableSetOf<Long>()
+        val imageOcclusionModelIds = mutableSetOf<Long>()
+        val modelFieldNames = mutableMapOf<Long, List<String>>()
         var collectionCrtSec = System.currentTimeMillis() / 1000L
 
         val db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
@@ -392,9 +450,15 @@ class AnkiPackageManager(private val context: Context) {
                         while (keys.hasNext()) {
                             val didKey = keys.next()
                             val obj = decksJson.optJSONObject(didKey) ?: continue
-                            val name = obj.optString("name", "Imported Deck").trim()
+                            val rawDeckName = obj.optString("name", "Imported Deck")
+                                .replace("\u001F", "::")
+                                .split("::")
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .joinToString("::")
+                                .ifBlank { "Imported Deck" }
                             val desc = cleanHtmlToPlainText(obj.optString("desc", "")).take(500)
-                            decksMeta[didKey] = name to desc
+                            decksMeta[didKey] = rawDeckName to desc
                         }
                     } catch (_: Exception) {
                     }
@@ -404,9 +468,33 @@ class AnkiPackageManager(private val context: Context) {
                         val keys = modelsJson.keys()
                         while (keys.hasNext()) {
                             val midKey = keys.next()
+                            val midLong = midKey.toLongOrNull() ?: continue
                             val obj = modelsJson.optJSONObject(midKey) ?: continue
+                            val modelName = obj.optString("name", "").lowercase()
                             if (obj.optInt("type", 0) == 1) {
-                                midKey.toLongOrNull()?.let { clozeModelIds.add(it) }
+                                clozeModelIds.add(midLong)
+                            }
+                            val fldsArr = obj.optJSONArray("flds")
+                            val fldNames = mutableListOf<String>()
+                            if (fldsArr != null) {
+                                for (i in 0 until fldsArr.length()) {
+                                    val fObj = fldsArr.optJSONObject(i)
+                                    if (fObj != null) {
+                                        fldNames.add(fObj.optString("name", "").trim())
+                                    }
+                                }
+                            }
+                            if (fldNames.isNotEmpty()) {
+                                modelFieldNames[midLong] = fldNames
+                            }
+                            val hasIoFields = fldNames.any {
+                                val lower = it.lowercase()
+                                lower.contains("question mask") ||
+                                    lower.contains("answer mask") ||
+                                    lower == "occlusion"
+                            }
+                            if (modelName.contains("image occlusion") || modelName.startsWith("io-") || hasIoFields) {
+                                imageOcclusionModelIds.add(midLong)
                             }
                         }
                     } catch (_: Exception) {
@@ -414,15 +502,38 @@ class AnkiPackageManager(private val context: Context) {
                 }
             }
 
-            // Also inspect newer Anki `decks` table if present (Anki 2.1.28+ schema v18)
+            // Also inspect newer Anki `decks` and `notetypes` tables if present (Anki 2.1.28+ schema v18)
             if (tableExists(sqlite, "decks")) {
                 try {
                     sqlite.rawQuery("SELECT id, name FROM decks", null).use { cursor ->
                         while (cursor.moveToNext()) {
                             val did = cursor.getLong(0).toString()
-                            val name = cursor.getString(1)?.replace("\u001F", "::")?.trim().orEmpty()
+                            val name = cursor.getString(1)
+                                ?.replace("\u001F", "::")
+                                ?.split("::")
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotBlank() }
+                                ?.joinToString("::")
+                                .orEmpty()
                             if (name.isNotBlank() && !decksMeta.containsKey(did)) {
                                 decksMeta[did] = name to ""
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (tableExists(sqlite, "notetypes")) {
+                try {
+                    sqlite.rawQuery("SELECT id, name FROM notetypes", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val mid = cursor.getLong(0)
+                            val name = cursor.getString(1).orEmpty().lowercase()
+                            if (name.contains("image occlusion") || name.startsWith("io-")) {
+                                imageOcclusionModelIds.add(mid)
+                            } else if (name.contains("cloze")) {
+                                clozeModelIds.add(mid)
                             }
                         }
                     }
@@ -474,30 +585,126 @@ class AnkiPackageManager(private val context: Context) {
                     val lapses = cursor.getLong(9)
 
                     val note = notesById[nid] ?: continue
-                    val rawFront = note.fields.getOrElse(0) { "" }
-                    val rawBack = note.fields.drop(1).filter { it.isNotBlank() }.joinToString("\n\n")
-                    val isCloze = clozeModelIds.contains(note.mid) || CLOZE_REGEX.containsMatchIn(rawFront)
+                    val allFieldsJoined = note.fields.joinToString("\n")
+                    val allMediaInNote = note.fields.flatMap { extractImgSrcs(it) }.distinct()
 
-                    val media = (extractImgSrcs(rawFront) + extractImgSrcs(rawBack))
-                        .distinct()
-                        .take(10)
+                    val hasBuiltinIoSyntax = ImageOcclusionHelper.containsAnkiOcclusionSyntax(allFieldsJoined)
+                    val hasEnhancedIoMasks = allMediaInNote.size >= 2 && allMediaInNote.any {
+                        val lower = it.lowercase()
+                        lower.endsWith("-q.svg") || lower.endsWith("-q.png") || lower.contains("_q.")
+                    }
+                    val isImageOcclusion = imageOcclusionModelIds.contains(note.mid) ||
+                        hasBuiltinIoSyntax ||
+                        hasEnhancedIoMasks
 
                     val cleanFront: String
                     val cleanBack: String
-                    if (isCloze) {
-                        val targetClozeIndex = ord + 1
-                        cleanFront = formatClozeFront(cleanHtmlToPlainText(rawFront), targetClozeIndex)
-                            .ifBlank { "Cloze Card" }
-                            .take(3900)
-                        val revealed = formatClozeBack(cleanHtmlToPlainText(rawFront))
-                        val extra = cleanHtmlToPlainText(rawBack)
-                        cleanBack = listOf(revealed, extra)
-                            .filter { it.isNotBlank() }
-                            .joinToString("\n\n")
-                            .take(3900)
+                    val resolvedNoteType: String
+                    val resolvedMedia: List<String>
+
+                    if (isImageOcclusion) {
+                        resolvedNoteType = "image_occlusion"
+                        if (hasBuiltinIoSyntax) {
+                            // Anki 23.10+ Built-in Image Occlusion
+                            val targetOrd = ord + 1
+                            val parsedIo = ImageOcclusionHelper.parseFrontPayload(
+                                "[io-target:$targetOrd]\n$allFieldsJoined"
+                            )
+                            val nonIoTextFields = note.fields.mapNotNull { fld ->
+                                if (ImageOcclusionHelper.containsAnkiOcclusionSyntax(fld)) null
+                                else cleanHtmlToPlainText(fld).takeIf { it.isNotBlank() }
+                            }
+                            val headerText = nonIoTextFields.firstOrNull() ?: "Identify the occluded region"
+                            cleanFront = ImageOcclusionHelper.encodeFrontPayload(
+                                headerPrompt = headerText,
+                                targetOrd = targetOrd,
+                                rects = parsedIo.rects
+                            ).take(3900)
+                            cleanBack = nonIoTextFields.drop(1).joinToString("\n\n").take(3900)
+                            resolvedMedia = allMediaInNote.take(5)
+                        } else {
+                            // Anki Image Occlusion Enhanced add-on (or custom IO template)
+                            val fieldNames = modelFieldNames[note.mid].orEmpty()
+                            fun fieldByNameOrIndex(targetName: String, fallbackIdx: Int): String {
+                                val namedIdx = fieldNames.indexOfFirst { it.equals(targetName, ignoreCase = true) }
+                                val idx = if (namedIdx >= 0) namedIdx else fallbackIdx
+                                return note.fields.getOrElse(idx) { "" }
+                            }
+
+                            val qMaskFile = extractImgSrcs(fieldByNameOrIndex("Question Mask", 8)).firstOrNull()
+                                ?: allMediaInNote.firstOrNull {
+                                    val l = it.lowercase()
+                                    l.endsWith("-q.svg") || l.endsWith("-q.png") || l.contains("-q.")
+                                }
+                            val aMaskFile = extractImgSrcs(fieldByNameOrIndex("Answer Mask", 10)).firstOrNull()
+                                ?: allMediaInNote.firstOrNull {
+                                    val l = it.lowercase()
+                                    l.endsWith("-a.svg") || l.endsWith("-a.png") || l.contains("-a.")
+                                }
+                            val oMaskFile = extractImgSrcs(fieldByNameOrIndex("Original Mask", 9)).firstOrNull()
+                                ?: allMediaInNote.firstOrNull {
+                                    val l = it.lowercase()
+                                    l.endsWith("-o.svg") || l.endsWith("-o.png")
+                                }
+                            val baseImageFile = extractImgSrcs(fieldByNameOrIndex("Image", 2)).firstOrNull()
+                                ?: allMediaInNote.firstOrNull {
+                                    it != qMaskFile && it != aMaskFile && it != oMaskFile
+                                }
+                                ?: allMediaInNote.firstOrNull()
+
+                            val svgRects = ImageOcclusionHelper.parseSvgMaskFile(
+                                questionSvgFile = qMaskFile?.let { resolveMediaFile(it) },
+                                answerSvgFile = aMaskFile?.let { resolveMediaFile(it) }
+                            )
+
+                            val headerCandidate = cleanHtmlToPlainText(fieldByNameOrIndex("Header", 1))
+                                .ifBlank {
+                                    note.fields.map { cleanHtmlToPlainText(it) }
+                                        .firstOrNull { it.isNotBlank() && !it.matches(Regex("^[0-9a-fA-F-]+$")) }
+                                        .orEmpty()
+                                }
+                                .ifBlank { "Identify the occluded region" }
+
+                            val backParts = listOf(
+                                cleanHtmlToPlainText(fieldByNameOrIndex("Remarks", 4)),
+                                cleanHtmlToPlainText(fieldByNameOrIndex("Footer", 3)),
+                                cleanHtmlToPlainText(fieldByNameOrIndex("Sources", 5)),
+                                cleanHtmlToPlainText(fieldByNameOrIndex("Extra 1", 6)),
+                                cleanHtmlToPlainText(fieldByNameOrIndex("Extra 2", 7))
+                            ).filter { it.isNotBlank() }.distinct()
+
+                            cleanFront = ImageOcclusionHelper.encodeFrontPayload(
+                                headerPrompt = headerCandidate,
+                                targetOrd = 1,
+                                rects = svgRects
+                            ).take(3900)
+                            cleanBack = backParts.joinToString("\n\n").take(3900)
+                            resolvedMedia = listOfNotNull(baseImageFile, qMaskFile, aMaskFile).distinct()
+                        }
                     } else {
-                        cleanFront = cleanHtmlToPlainText(rawFront).ifBlank { "(Media Card)" }.take(3900)
-                        cleanBack = cleanHtmlToPlainText(rawBack).take(3900)
+                        val rawFront = note.fields.getOrElse(0) { "" }
+                        val rawBack = note.fields.drop(1).filter { it.isNotBlank() }.joinToString("\n\n")
+                        val isCloze = clozeModelIds.contains(note.mid) || CLOZE_REGEX.containsMatchIn(rawFront)
+                        resolvedNoteType = if (isCloze) "cloze" else "basic"
+                        resolvedMedia = (extractImgSrcs(rawFront) + extractImgSrcs(rawBack))
+                            .distinct()
+                            .take(10)
+
+                        if (isCloze) {
+                            val targetClozeIndex = ord + 1
+                            cleanFront = formatClozeFront(cleanHtmlToPlainText(rawFront), targetClozeIndex)
+                                .ifBlank { "Cloze Card" }
+                                .take(3900)
+                            val revealed = formatClozeBack(cleanHtmlToPlainText(rawFront))
+                            val extra = cleanHtmlToPlainText(rawBack)
+                            cleanBack = listOf(revealed, extra)
+                                .filter { it.isNotBlank() }
+                                .joinToString("\n\n")
+                                .take(3900)
+                        } else {
+                            cleanFront = cleanHtmlToPlainText(rawFront).ifBlank { "(Media Card)" }.take(3900)
+                            cleanBack = cleanHtmlToPlainText(rawBack).take(3900)
+                        }
                     }
 
                     val cardState = when (type) {
@@ -524,9 +731,9 @@ class AnkiPackageManager(private val context: Context) {
                     val card = ParsedAnkiCard(
                         front = cleanFront,
                         back = cleanBack,
-                        noteType = if (isCloze) "cloze" else "basic",
+                        noteType = resolvedNoteType,
                         tags = note.tags,
-                        mediaFiles = media,
+                        mediaFiles = resolvedMedia,
                         state = cardState,
                         easeFactor = ease,
                         intervalDays = intervalDays,
@@ -545,7 +752,7 @@ class AnkiPackageManager(private val context: Context) {
                 val rawName = meta?.first?.ifBlank { "Imported Deck" } ?: "Imported Deck"
                 ParsedAnkiDeck(
                     sourceDeckId = did,
-                    name = rawName.take(120),
+                    name = rawName.take(300),
                     description = (meta?.second ?: "").take(500),
                     cards = cards
                 )
@@ -714,7 +921,12 @@ class AnkiPackageManager(private val context: Context) {
         )
     }
 
-    private fun buildDefaultAnkiModelsJson(basicId: Long, clozeId: Long, nowSec: Long): JSONObject {
+    private fun buildDefaultAnkiModelsJson(
+        basicId: Long,
+        clozeId: Long,
+        imageOcclusionId: Long,
+        nowSec: Long
+    ): JSONObject {
         fun fieldJson(name: String, ord: Int) = JSONObject().apply {
             put("name", name)
             put("ord", ord)
@@ -756,7 +968,7 @@ class AnkiPackageManager(private val context: Context) {
             put("usn", -1)
             put("sortf", 0)
             put("did", 1)
-            put("css", ".card { font-family: sans-serif; font-size: 20px; text-align: center; } .cloze { font-weight: bold; color: #4A56E2; }")
+            put("css", ".card { font-family: sans-serif; font-size: 20px; text-align: center; } .cloze { font-weight: bold; color: #356A9E; }")
             put("flds", JSONArray().apply {
                 put(fieldJson("Text", 0))
                 put(fieldJson("Extra", 1))
@@ -771,9 +983,35 @@ class AnkiPackageManager(private val context: Context) {
             })
         }
 
+        val imageOcclusionModel = JSONObject().apply {
+            put("id", imageOcclusionId)
+            put("name", "Image Occlusion")
+            put("type", 1)
+            put("mod", nowSec)
+            put("usn", -1)
+            put("sortf", 0)
+            put("did", 1)
+            put("css", ".card { font-family: sans-serif; font-size: 20px; text-align: center; }")
+            put("flds", JSONArray().apply {
+                put(fieldJson("Occlusion", 0))
+                put(fieldJson("Image", 1))
+                put(fieldJson("Header", 2))
+                put(fieldJson("Back Extra", 3))
+            })
+            put("tmpls", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("name", "Image Occlusion")
+                    put("ord", 0)
+                    put("qfmt", "{{Header}}<br>{{cloze:Occlusion}}<br>{{Image}}")
+                    put("afmt", "{{Header}}<br>{{cloze:Occlusion}}<br>{{Image}}<br>{{Back Extra}}")
+                })
+            })
+        }
+
         return JSONObject().apply {
             put(basicId.toString(), basicModel)
             put(clozeId.toString(), clozeModel)
+            put(imageOcclusionId.toString(), imageOcclusionModel)
         }
     }
 

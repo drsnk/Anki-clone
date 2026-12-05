@@ -189,16 +189,20 @@ fun SettingsScreen(
                             val palette = LocalNeuPalette.current
                             HighlightPreset.entries.forEach { preset ->
                                 val isSelected = settings.highlightPreset == preset
-                                val swatchColor = if (palette.isDark) preset.darkColor else preset.lightColor
-                                val shapeMod = if (isSelected) {
-                                    Modifier.neuInset(cornerRadius = 14.dp, depth = 3.dp, surfaceColor = palette.recessed)
+                                val swatchColor = preset.colorForMode(palette.colorMode)
+                                val wellFill = if (isSelected) {
+                                    androidx.compose.ui.graphics.lerp(palette.recessed, swatchColor, 0.18f)
                                 } else {
-                                    Modifier.neuExtruded(cornerRadius = 14.dp, elevation = 3.dp, blurRadius = 6.dp, surfaceColor = palette.surface)
+                                    palette.recessed
                                 }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .then(shapeMod)
+                                        .neuInset(
+                                            cornerRadius = 14.dp,
+                                            depth = if (isSelected) 3.4.dp else 2.2.dp,
+                                            surfaceColor = wellFill
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { onSetHighlightPreset(preset) }
                                         .padding(vertical = 10.dp, horizontal = 4.dp)
@@ -208,31 +212,24 @@ fun SettingsScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
+                                            .size(26.dp)
                                             .clip(CircleShape)
-                                            .background(swatchColor)
-                                            .then(
-                                                if (isSelected) {
-                                                    Modifier.border(2.dp, Color.White, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
+                                            .background(swatchColor),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (isSelected) {
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = preset.label,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
+                                                tint = palette.surface,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
                                     Text(
                                         text = preset.label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) swatchColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isSelected) swatchColor else palette.textSecondary,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1
                                     )

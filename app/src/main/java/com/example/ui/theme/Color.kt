@@ -23,55 +23,72 @@ enum class ThemeColorMode(val wireValue: String, val label: String) {
     }
 }
 
+/**
+ * Eye-friendly, low-glare highlight presets tuned to harmonize with Light, Dark, and Warm canvas inks
+ * (No purple, no harsh neon).
+ */
 enum class HighlightPreset(
     val wireValue: String,
     val label: String,
     val lightColor: Color,
     val darkColor: Color,
+    val warmColor: Color,
     val hex: String
 ) {
     OCEAN_BLUE(
         wireValue = "OCEAN_BLUE",
         label = "Blue",
-        lightColor = Color(0xFF0284C7),
-        darkColor = Color(0xFF38BDF8),
-        hex = "#0284C7"
+        lightColor = Color(0xFF356A9E),
+        darkColor = Color(0xFF7BB3E0),
+        warmColor = Color(0xFF3B688C),
+        hex = "#356A9E"
     ),
     EMERALD_TEAL(
         wireValue = "EMERALD_TEAL",
-        label = "Emerald",
-        lightColor = Color(0xFF0D9488),
-        darkColor = Color(0xFF2DD4BF),
-        hex = "#0D9488"
+        label = "Teal",
+        lightColor = Color(0xFF2F7870),
+        darkColor = Color(0xFF6EC4BA),
+        warmColor = Color(0xFF367368),
+        hex = "#2F7870"
     ),
     AMBER_GOLD(
         wireValue = "AMBER_GOLD",
         label = "Amber",
-        lightColor = Color(0xFFD97706),
-        darkColor = Color(0xFFF59E0B),
-        hex = "#D97706"
+        lightColor = Color(0xFFA66B28),
+        darkColor = Color(0xFFD9A762),
+        warmColor = Color(0xFF9E6424),
+        hex = "#A66B28"
     ),
     CORAL_TERRACOTTA(
         wireValue = "CORAL_TERRACOTTA",
         label = "Coral",
-        lightColor = Color(0xFFE05A47),
-        darkColor = Color(0xFFF87171),
-        hex = "#E05A47"
+        lightColor = Color(0xFFB0584A),
+        darkColor = Color(0xFFE09385),
+        warmColor = Color(0xFFA65243),
+        hex = "#B0584A"
     ),
     FOREST_GREEN(
         wireValue = "FOREST_GREEN",
-        label = "Green",
-        lightColor = Color(0xFF16A34A),
-        darkColor = Color(0xFF4ADE80),
-        hex = "#16A34A"
+        label = "Sage",
+        lightColor = Color(0xFF3A7854),
+        darkColor = Color(0xFF79BF93),
+        warmColor = Color(0xFF3E734E),
+        hex = "#3A7854"
     ),
     CYAN_SLATE(
         wireValue = "CYAN_SLATE",
-        label = "Cyan",
-        lightColor = Color(0xFF0891B2),
-        darkColor = Color(0xFF22D3EE),
-        hex = "#0891B2"
+        label = "Slate",
+        lightColor = Color(0xFF337485),
+        darkColor = Color(0xFF73B9CA),
+        warmColor = Color(0xFF386F7D),
+        hex = "#337485"
     );
+
+    fun colorForMode(mode: ThemeColorMode): Color = when (mode) {
+        ThemeColorMode.LIGHT -> lightColor
+        ThemeColorMode.DARK -> darkColor
+        ThemeColorMode.WARM -> warmColor
+    }
 
     companion object {
         fun fromWire(raw: String?): HighlightPreset =
@@ -79,47 +96,47 @@ enum class HighlightPreset(
     }
 }
 
-// Light Mode Palette
-val CanvasLight = Color(0xFFE8EEF5)
-val SurfaceLight = Color(0xFFEDF2F8)
-val SurfaceRecessedLight = Color(0xFFDCE4F0)
-val HighlightLight = Color(0xFFFFFFFF)
-val ShadowLight = Color(0xFFBECAD8)
-val PrimaryLight = Color(0xFF0284C7)
-val SecondaryLight = Color(0xFF0D9488)
-val TertiaryLight = Color(0xFFE07A2F)
-val TextPrimaryLight = Color(0xFF1A2334)
-val TextSecondaryLight = Color(0xFF5A6880)
-val OutlineLight = Color(0xFFC5D0DF)
+// Light Mode Palette — Unified Soft Pearl Stone (Surface == Canvas for continuous fluid emergence)
+val CanvasLight = Color(0xFFEAECEF)
+val SurfaceLight = Color(0xFFEAECEF)
+val SurfaceRecessedLight = Color(0xFFE0E4E9)
+val HighlightLight = Color(0xFFF6F7F9)
+val ShadowLight = Color(0xFFC8CED8)
+val PrimaryLight = Color(0xFF356A9E)
+val SecondaryLight = Color(0xFF2F7870)
+val TertiaryLight = Color(0xFFA66B28)
+val TextPrimaryLight = Color(0xFF2B333E)
+val TextSecondaryLight = Color(0xFF5A6575)
+val OutlineLight = Color(0xFFD2D7E0)
 
-// Dark Mode Palette
-val CanvasDark = Color(0xFF181D27)
-val SurfaceDark = Color(0xFF202734)
-val SurfaceRecessedDark = Color(0xFF141922)
-val HighlightDark = Color(0xFF2D3648)
-val ShadowDark = Color(0xFF0D1017)
-val PrimaryDark = Color(0xFF38BDF8)
-val SecondaryDark = Color(0xFF2DD4BF)
-val TertiaryDark = Color(0xFFFFA65C)
-val TextPrimaryDark = Color(0xFFEDF2FA)
-val TextSecondaryDark = Color(0xFF94A3BA)
-val OutlineDark = Color(0xFF323E52)
+// Dark Mode Palette — Unified Velvet Slate (Surface == Canvas, high-contrast soft alabaster-silver ink)
+val CanvasDark = Color(0xFF181C22)
+val SurfaceDark = Color(0xFF181C22)
+val SurfaceRecessedDark = Color(0xFF13161B)
+val HighlightDark = Color(0xFF232932)
+val ShadowDark = Color(0xFF0C0E12)
+val PrimaryDark = Color(0xFF7BB3E0)
+val SecondaryDark = Color(0xFF6EC4BA)
+val TertiaryDark = Color(0xFFD9A762)
+val TextPrimaryDark = Color(0xFFE2E8F0)
+val TextSecondaryDark = Color(0xFFA6B4C6)
+val OutlineDark = Color(0xFF2C3440)
 
-// Warm Mode Palette
-val CanvasWarm = Color(0xFFF3ECE1)
-val SurfaceWarm = Color(0xFFF8F2E9)
-val SurfaceRecessedWarm = Color(0xFFE7DEC9)
-val HighlightWarm = Color(0xFFFFFDF9)
-val ShadowWarm = Color(0xFFD2C4AE)
-val PrimaryWarm = Color(0xFFC85A32)
-val SecondaryWarm = Color(0xFF2B8A6E)
-val TertiaryWarm = Color(0xFFD48827)
-val TextPrimaryWarm = Color(0xFF2E241D)
-val TextSecondaryWarm = Color(0xFF756354)
-val OutlineWarm = Color(0xFFD8CBB8)
+// Warm Mode Palette — Unified Oatmeal Parchment (Surface == Canvas, roasted walnut & taupe ink)
+val CanvasWarm = Color(0xFFEAE2D5)
+val SurfaceWarm = Color(0xFFEAE2D5)
+val SurfaceRecessedWarm = Color(0xFFDFD6C7)
+val HighlightWarm = Color(0xFFF4EFE6)
+val ShadowWarm = Color(0xFFC9BFA9)
+val PrimaryWarm = Color(0xFF9C583B)
+val SecondaryWarm = Color(0xFF3A7360)
+val TertiaryWarm = Color(0xFFA36E2C)
+val TextPrimaryWarm = Color(0xFF3B322A)
+val TextSecondaryWarm = Color(0xFF6B5E52)
+val OutlineWarm = Color(0xFFD4C9B8)
 
-// SRS Rating Semantic Accents (No purple)
-val RatingAgainColor = Color(0xFFE04F5F)
-val RatingHardColor = Color(0xFFE68A2E)
-val RatingGoodColor = Color(0xFF10A37F)
-val RatingEasyColor = Color(0xFF0284C7)
+// Balanced SRS Rating Semantic Accents readable across Light, Dark, and Warm modes (No purple)
+val RatingAgainColor = Color(0xFFD46A6A)
+val RatingHardColor = Color(0xFFD18E47)
+val RatingGoodColor = Color(0xFF4CA382)
+val RatingEasyColor = Color(0xFF5292CA)

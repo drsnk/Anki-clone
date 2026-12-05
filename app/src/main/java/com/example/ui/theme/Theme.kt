@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -23,6 +24,8 @@ data class NeuPalette(
     val recessed: Color,
     val highlightShadow: Color,
     val darkShadow: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
     val ambientGlowPrimary: Color,
     val ambientGlowSecondary: Color,
     val isDark: Boolean
@@ -33,11 +36,7 @@ fun buildNeuPalette(
     colorMode: ThemeColorMode,
     highlightPreset: HighlightPreset
 ): NeuPalette {
-    val activeHighlight = if (colorMode == ThemeColorMode.DARK) {
-        highlightPreset.darkColor
-    } else {
-        highlightPreset.lightColor
-    }
+    val activeHighlight = highlightPreset.colorForMode(colorMode)
 
     return when (colorMode) {
         ThemeColorMode.LIGHT -> NeuPalette(
@@ -50,8 +49,10 @@ fun buildNeuPalette(
             recessed = SurfaceRecessedLight,
             highlightShadow = HighlightLight,
             darkShadow = ShadowLight,
-            ambientGlowPrimary = activeHighlight.copy(alpha = 0.16f),
-            ambientGlowSecondary = SecondaryLight.copy(alpha = 0.14f),
+            textPrimary = TextPrimaryLight,
+            textSecondary = TextSecondaryLight,
+            ambientGlowPrimary = activeHighlight.copy(alpha = 0.07f),
+            ambientGlowSecondary = SecondaryLight.copy(alpha = 0.05f),
             isDark = false
         )
 
@@ -65,8 +66,10 @@ fun buildNeuPalette(
             recessed = SurfaceRecessedDark,
             highlightShadow = HighlightDark,
             darkShadow = ShadowDark,
-            ambientGlowPrimary = activeHighlight.copy(alpha = 0.22f),
-            ambientGlowSecondary = SecondaryDark.copy(alpha = 0.18f),
+            textPrimary = TextPrimaryDark,
+            textSecondary = TextSecondaryDark,
+            ambientGlowPrimary = activeHighlight.copy(alpha = 0.09f),
+            ambientGlowSecondary = SecondaryDark.copy(alpha = 0.07f),
             isDark = true
         )
 
@@ -80,8 +83,10 @@ fun buildNeuPalette(
             recessed = SurfaceRecessedWarm,
             highlightShadow = HighlightWarm,
             darkShadow = ShadowWarm,
-            ambientGlowPrimary = activeHighlight.copy(alpha = 0.16f),
-            ambientGlowSecondary = TertiaryWarm.copy(alpha = 0.16f),
+            textPrimary = TextPrimaryWarm,
+            textSecondary = TextSecondaryWarm,
+            ambientGlowPrimary = activeHighlight.copy(alpha = 0.07f),
+            ambientGlowSecondary = TertiaryWarm.copy(alpha = 0.06f),
             isDark = false
         )
     }
@@ -105,22 +110,18 @@ fun NeuDeckTheme(
     highlightPreset: HighlightPreset = HighlightPreset.OCEAN_BLUE,
     content: @Composable () -> Unit
 ) {
-    val activeHighlight = if (colorMode == ThemeColorMode.DARK) {
-        highlightPreset.darkColor
-    } else {
-        highlightPreset.lightColor
-    }
+    val activeHighlight = highlightPreset.colorForMode(colorMode)
 
     val colorScheme = when (colorMode) {
         ThemeColorMode.LIGHT -> lightColorScheme(
             primary = activeHighlight,
-            onPrimary = Color.White,
+            onPrimary = TextPrimaryLight,
             secondary = SecondaryLight,
-            onSecondary = Color.White,
+            onSecondary = TextPrimaryLight,
             tertiary = TertiaryLight,
-            onTertiary = Color.White,
+            onTertiary = TextPrimaryLight,
             error = RatingAgainColor,
-            onError = Color.White,
+            onError = TextPrimaryLight,
             background = CanvasLight,
             onBackground = TextPrimaryLight,
             surface = SurfaceLight,
@@ -132,13 +133,13 @@ fun NeuDeckTheme(
 
         ThemeColorMode.DARK -> darkColorScheme(
             primary = activeHighlight,
-            onPrimary = Color(0xFF081C24),
+            onPrimary = TextPrimaryDark,
             secondary = SecondaryDark,
-            onSecondary = Color(0xFF00382B),
+            onSecondary = TextPrimaryDark,
             tertiary = TertiaryDark,
-            onTertiary = Color(0xFF4A2200),
-            error = Color(0xFFFF7B85),
-            onError = Color(0xFF5A0913),
+            onTertiary = TextPrimaryDark,
+            error = Color(0xFFCF7A7A),
+            onError = TextPrimaryDark,
             background = CanvasDark,
             onBackground = TextPrimaryDark,
             surface = SurfaceDark,
@@ -150,13 +151,13 @@ fun NeuDeckTheme(
 
         ThemeColorMode.WARM -> lightColorScheme(
             primary = activeHighlight,
-            onPrimary = Color.White,
+            onPrimary = TextPrimaryWarm,
             secondary = SecondaryWarm,
-            onSecondary = Color.White,
+            onSecondary = TextPrimaryWarm,
             tertiary = TertiaryWarm,
-            onTertiary = Color.White,
+            onTertiary = TextPrimaryWarm,
             error = RatingAgainColor,
-            onError = Color.White,
+            onError = TextPrimaryWarm,
             background = CanvasWarm,
             onBackground = TextPrimaryWarm,
             surface = SurfaceWarm,
@@ -169,7 +170,10 @@ fun NeuDeckTheme(
 
     val neuPalette = buildNeuPalette(themeStyle, colorMode, highlightPreset)
 
-    CompositionLocalProvider(LocalNeuPalette provides neuPalette) {
+    CompositionLocalProvider(
+        LocalNeuPalette provides neuPalette,
+        LocalContentColor provides neuPalette.textPrimary
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,

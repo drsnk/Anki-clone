@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.Scaffold
@@ -104,6 +107,8 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
     val studySession by viewModel.studySession.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(NeuDeckTab.DECKS) }
+    var showCreateDeckDialog by rememberSaveable { mutableStateOf(false) }
+    var isDeckSearchVisible by rememberSaveable { mutableStateOf(false) }
 
     val totalDueCount = remember(allDecks) { allDecks.sumOf { it.totalDueNow } }
 
@@ -147,8 +152,15 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
 
     val palette = LocalNeuPalette.current
 
-    val navSpecsById = remember(currentTab, totalDueCount, allCards.size) {
-        NeuDeckTab.entries.associate { tab ->
+    val navSpecsById = remember(
+        currentTab,
+        totalDueCount,
+        allCards.size,
+        showCreateDeckDialog,
+        isDeckSearchVisible,
+        deckSearchQuery
+    ) {
+        val tabSpecs = NeuDeckTab.entries.associate { tab ->
             val isSelected = currentTab == tab
             val badgeText = when (tab) {
                 NeuDeckTab.DECKS -> if (totalDueCount > 0) totalDueCount.toString() else null
@@ -165,6 +177,42 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 onClick = { currentTab = tab }
             )
         }
+
+        val searchActive = isDeckSearchVisible || deckSearchQuery.isNotBlank()
+        val actionSpecs = mapOf(
+            "add_deck" to RailButtonSpec(
+                id = "add_deck",
+                label = "Add",
+                icon = Icons.Filled.Add,
+                selected = showCreateDeckDialog,
+                testTag = "create_deck_button",
+                onClick = {
+                    currentTab = NeuDeckTab.DECKS
+                    showCreateDeckDialog = true
+                }
+            ),
+            "search" to RailButtonSpec(
+                id = "search",
+                label = "Search",
+                icon = if (searchActive) Icons.Filled.Search else Icons.Outlined.Search,
+                selected = searchActive,
+                testTag = "nav_tab_search",
+                onClick = {
+                    if (currentTab != NeuDeckTab.DECKS) {
+                        currentTab = NeuDeckTab.DECKS
+                        isDeckSearchVisible = true
+                    } else {
+                        val nextState = !searchActive
+                        isDeckSearchVisible = nextState
+                        if (!nextState) {
+                            viewModel.updateDeckSearchQuery("")
+                        }
+                    }
+                }
+            )
+        )
+
+        tabSpecs + actionSpecs
     }
 
     val orderedNavItems = remember(settings.menuButtonOrder, navSpecsById) {
@@ -195,6 +243,7 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 }
             },
         containerColor = Color.Transparent,
+        contentColor = palette.textPrimary,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         val activeSession = studySession
@@ -213,7 +262,12 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 onFlipCard = viewModel::flipStudyCard,
                 onRateCard = viewModel::rateCurrentCard,
                 onRestartCramSession = {
-                    viewModel.startStudySession(activeSession.deckId, cramAllCards = true)
+                    val targetIds = activeSession.deckIds.ifEmpty { listOf(activeSession.deckId) }
+                    viewModel.startStudySessionForDecks(
+                        deckIds = targetIds,
+                        deckTitle = activeSession.deckName,
+                        cramAllCards = true
+                    )
                 },
                 onCloseSession = viewModel::closeStudySession,
                 modifier = Modifier
@@ -247,12 +301,23 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                         NeuDeckTab.DECKS -> DecksScreen(
                             decks = decks,
                             searchQuery = deckSearchQuery,
+                            isSearchVisible = isDeckSearchVisible,
                             onSearchQueryChange = viewModel::updateDeckSearchQuery,
+                            onCloseSearch = {
+                                isDeckSearchVisible = false
+                                viewModel.updateDeckSearchQuery("")
+                            },
+                            showCreateDeckDialog = showCreateDeckDialog,
+                            onOpenCreateDeckDialog = { showCreateDeckDialog = true },
+                            onDismissCreateDeckDialog = { showCreateDeckDialog = false },
                             isBusy = isBusy,
                             bannerMessage = bannerMessage,
                             onDismissBanner = viewModel::dismissBanner,
                             onStartStudy = { deckId, cram ->
                                 viewModel.startStudySession(deckId, cram)
+                            },
+                            onStartStudyGroup = { deckIds, title, cram ->
+                                viewModel.startStudySessionForDecks(deckIds, title, cram)
                             },
                             onOpenDeckInBrowser = { deckId ->
                                 viewModel.setBrowserDeckFilter(deckId)
@@ -261,7 +326,11 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                             onCreateDeck = viewModel::createDeck,
                             onUpdateDeck = viewModel::updateDeck,
                             onDeleteDeck = viewModel::deleteDeck,
-                            onAddCardToDeck = viewModel::addCard
+                            onDeleteDeckGroup = viewModel::deleteDeckGroup,
+                            onAddCardToDeck = viewModel::addCard,
+                            resolveMediaFile = viewModel::resolveMediaFile,
+                            onSavePickedImage = viewModel::savePickedImageToMedia,
+                            onLoadSampleImage = viewModel::ensureBundledDiagramFile
                         )
 
                         NeuDeckTab.BROWSER -> CardBrowserScreen(
@@ -277,7 +346,10 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                             onUpdateCard = viewModel::updateCard,
                             onToggleSuspend = viewModel::toggleCardSuspended,
                             onResetProgress = viewModel::resetCardProgress,
-                            onDeleteCard = viewModel::deleteCard
+                            onDeleteCard = viewModel::deleteCard,
+                            resolveMediaFile = viewModel::resolveMediaFile,
+                            onSavePickedImage = viewModel::savePickedImageToMedia,
+                            onLoadSampleImage = viewModel::ensureBundledDiagramFile
                         )
 
                         NeuDeckTab.STATS -> StatsScreen(

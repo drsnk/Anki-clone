@@ -35,6 +35,7 @@ import java.io.File
 
 data class StudySessionUiState(
     val deckId: String = "",
+    val deckIds: List<String> = emptyList(),
     val deckName: String = "",
     val queue: List<Flashcard> = emptyList(),
     val currentIndex: Int = 0,
@@ -298,11 +299,32 @@ class NeuDeckViewModel(
     fun resolveMediaFile(fileName: String): File? =
         repository.resolveMediaFile(fileName)
 
+    fun savePickedImageToMedia(uri: Uri): String? =
+        repository.savePickedImageToMedia(uri)
+
+    fun ensureBundledDiagramFile(): String? =
+        repository.ensureBundledDiagramFile()
+
     fun startStudySession(deckId: String, cramAllCards: Boolean = false) {
-        val currentSettings = settings.value
         val deckMetrics = decksWithMetrics.value.firstOrNull { it.deck.id == deckId }
         val deckName = deckMetrics?.deck?.name ?: "Study"
-        val deckCards = allCards.value.filter { it.deckId == deckId && !it.suspended }
+        startStudySessionForDecks(
+            deckIds = listOf(deckId),
+            deckTitle = deckName,
+            cramAllCards = cramAllCards
+        )
+    }
+
+    fun startStudySessionForDecks(
+        deckIds: List<String>,
+        deckTitle: String,
+        cramAllCards: Boolean = false
+    ) {
+        val targetIds = deckIds.distinct()
+        if (targetIds.isEmpty()) return
+        val currentSettings = settings.value
+        val targetIdSet = targetIds.toSet()
+        val deckCards = allCards.value.filter { it.deckId in targetIdSet && !it.suspended }
         val now = System.currentTimeMillis()
 
         val dueQueue = if (cramAllCards) {
@@ -326,8 +348,9 @@ class NeuDeckViewModel(
         }
 
         _studySession.value = StudySessionUiState(
-            deckId = deckId,
-            deckName = deckName,
+            deckId = targetIds.first(),
+            deckIds = targetIds,
+            deckName = deckTitle,
             queue = dueQueue,
             currentIndex = 0,
             isFlipped = false,
@@ -398,14 +421,18 @@ class NeuDeckViewModel(
     }
 
     fun deleteDeck(deck: FlashcardDeck) {
+        deleteDeckGroup(listOf(deck.id), deck.name)
+    }
+
+    fun deleteDeckGroup(deckIds: List<String>, displayName: String) {
         viewModelScope.launch {
-            repository.deleteDeck(deck.id)
-            if (_browserDeckFilterId.value == deck.id) {
+            repository.deleteDecks(deckIds)
+            if (_browserDeckFilterId.value in deckIds) {
                 _browserDeckFilterId.value = null
             }
             _bannerMessage.value = BannerMessage(
                 title = "Deck Deleted",
-                detail = deck.name
+                detail = displayName
             )
         }
     }
@@ -415,7 +442,8 @@ class NeuDeckViewModel(
         front: String,
         back: String,
         noteType: String,
-        tagsInput: String
+        tagsInput: String,
+        mediaFiles: List<String> = emptyList()
     ) {
         val tags = tagsInput.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }
         viewModelScope.launch {
@@ -424,11 +452,17 @@ class NeuDeckViewModel(
                 front = front,
                 back = back,
                 noteType = noteType,
-                tags = tags
+                tags = tags,
+                mediaFiles = mediaFiles
             )
+            val typeLabel = when (noteType) {
+                "cloze" -> "Cloze"
+                "image_occlusion" -> "Image Occlusion"
+                else -> "Basic"
+            }
             _bannerMessage.value = BannerMessage(
                 title = "Card Added",
-                detail = if (noteType == "cloze") "Cloze" else "Basic"
+                detail = typeLabel
             )
         }
     }
@@ -439,7 +473,8 @@ class NeuDeckViewModel(
         back: String,
         noteType: String,
         tagsInput: String,
-        suspended: Boolean
+        suspended: Boolean,
+        mediaFiles: List<String> = card.mediaFiles
     ) {
         val tags = tagsInput.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }
         viewModelScope.launch {
@@ -449,7 +484,8 @@ class NeuDeckViewModel(
                 back = back,
                 noteType = noteType,
                 tags = tags,
-                suspended = suspended
+                suspended = suspended,
+                mediaFiles = mediaFiles
             )
             _bannerMessage.value = BannerMessage(
                 title = "Card Updated",
@@ -542,27 +578,55 @@ class NeuDeckViewModel(
             _isBusy.value = true
             try {
                 val sampleFile = File(appContext.cacheDir, "sample_biochemistry_deck.apkg")
-                val sampleDeckId = "demo_biochem"
-                val demoDeck = FlashcardDeck(
-                    id = sampleDeckId,
-                    name = "Biochemistry & Cellular Energetics",
-                    description = "Citric acid cycle, oxidative phosphorylation & glycolysis.",
+                val krebsDeckId = "demo_biochem_krebs"
+                val glycolysisDeckId = "demo_biochem_glycolysis"
+                val diagramMediaName = repository.ensureBundledDiagramFile()
+                val krebsDeck = FlashcardDeck(
+                    id = krebsDeckId,
+                    name = "Biochemistry::Citric Acid Cycle",
+                    description = "Krebs cycle & mitochondrial matrix energetics.",
                     accentHex = "#0284C7",
                     sourceFormat = "apkg"
                 )
-                val demoCards = listOf(
+                val glycolysisDeck = FlashcardDeck(
+                    id = glycolysisDeckId,
+                    name = "Biochemistry::Glycolysis & ATP",
+                    description = "Glycolytic pathway enzymes & oxidative phosphorylation.",
+                    accentHex = "#0284C7",
+                    sourceFormat = "apkg"
+                )
+                val krebsCards = buildList {
+                    add(
+                        Flashcard(
+                            deckId = krebsDeckId,
+                            front = "Where in the eukaryotic cell does the Citric Acid Cycle (Krebs Cycle) take place?",
+                            back = "The Mitochondrial Matrix.",
+                            noteType = "basic",
+                            tags = listOf("biochem", "metabolism"),
+                            state = CardState.NEW.wireValue,
+                            easeFactor = 2.5,
+                            intervalDays = 0L
+                        )
+                    )
+                    if (diagramMediaName != null) {
+                        add(
+                            Flashcard(
+                                deckId = krebsDeckId,
+                                front = "Identify the occluded synaptic hub region in the neural network diagram\n{{c1::image-occlusion:rect:left=0.3200:top=0.2600:width=0.3600:height=0.2800}}\n{{c2::image-occlusion:rect:left=0.1400:top=0.6200:width=0.2800:height=0.2200}}",
+                                back = "Presynaptic Bouton & Active Zone — voltage-gated Ca2+ channels trigger vesicle fusion here.",
+                                noteType = "image_occlusion",
+                                tags = listOf("biochem", "image-occlusion", "diagram"),
+                                mediaFiles = listOf(diagramMediaName),
+                                state = CardState.NEW.wireValue,
+                                easeFactor = 2.5,
+                                intervalDays = 0L
+                            )
+                        )
+                    }
+                }
+                val glycolysisCards = listOf(
                     Flashcard(
-                        deckId = sampleDeckId,
-                        front = "Where in the eukaryotic cell does the Citric Acid Cycle (Krebs Cycle) take place?",
-                        back = "The Mitochondrial Matrix.",
-                        noteType = "basic",
-                        tags = listOf("biochem", "metabolism"),
-                        state = CardState.NEW.wireValue,
-                        easeFactor = 2.5,
-                        intervalDays = 0L
-                    ),
-                    Flashcard(
-                        deckId = sampleDeckId,
+                        deckId = glycolysisDeckId,
                         front = "ATP Synthase is powered by a {{c1::proton-motive force (H+ gradient)::gradient type}} across the inner mitochondrial membrane.",
                         back = "Chemiosmotic coupling drives rotary catalysis in the F1Fo-ATPase complex.",
                         noteType = "cloze",
@@ -572,7 +636,7 @@ class NeuDeckViewModel(
                         intervalDays = 0L
                     ),
                     Flashcard(
-                        deckId = sampleDeckId,
+                        deckId = glycolysisDeckId,
                         front = "What enzyme catalyzes the committed rate-limiting step of glycolysis?",
                         back = "Phosphofructokinase-1 (PFK-1), converting Fructose-6-phosphate to Fructose-1,6-bisphosphate.",
                         noteType = "basic",
@@ -588,8 +652,11 @@ class NeuDeckViewModel(
                 val packageManager = AnkiPackageManager(appContext)
                 val exportRes = packageManager.exportPackage(
                     uri = sampleFile.toUri(),
-                    decks = listOf(demoDeck),
-                    cardsByDeckId = mapOf(sampleDeckId to demoCards),
+                    decks = listOf(krebsDeck, glycolysisDeck),
+                    cardsByDeckId = mapOf(
+                        krebsDeckId to krebsCards,
+                        glycolysisDeckId to glycolysisCards
+                    ),
                     isCollectionPackage = false
                 )
                 exportRes.getOrThrow()
@@ -599,7 +666,7 @@ class NeuDeckViewModel(
                 val summary = importRes.getOrThrow()
                 _bannerMessage.value = BannerMessage(
                     title = "Imported .APKG",
-                    detail = "${summary.cardsImported} cards loaded"
+                    detail = "${summary.decksImported} subdecks, ${summary.cardsImported} cards loaded"
                 )
             } catch (e: Exception) {
                 _bannerMessage.value = BannerMessage(

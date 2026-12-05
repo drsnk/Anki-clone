@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -58,40 +59,32 @@ import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.ThemeStyle
 
 /**
- * Adaptive surface modifier supporting both Neuromorphic (extruded dual-sided soft shadows)
- * and Glassmorphic (translucent frosted glass with specular gradient border and ambient glow).
+ * Fluid emergent surface modifier:
+ * - In Neuromorphic mode, uses the exact same base hue as the canvas with zero hard border and wide,
+ *   diffused dual-sided shadows so cards emerge like a continuous fluid from the background.
+ * - In Glassmorphic mode, blends a soft translucent frosted layer seamlessly from the canvas hue.
  */
 fun Modifier.neuExtruded(
     cornerRadius: Dp = 22.dp,
-    elevation: Dp = 7.dp,
+    elevation: Dp = 5.dp,
     blurRadius: Dp = 14.dp,
     surfaceColor: Color? = null
 ): Modifier = composed {
     val palette = LocalNeuPalette.current
     val shape = RoundedCornerShape(cornerRadius)
+    val fill = surfaceColor ?: palette.surface
 
     if (palette.style == ThemeStyle.GLASSMORPHIC) {
-        val baseFill = surfaceColor ?: palette.surface
-        val isAccentFill = surfaceColor != null && surfaceColor != palette.surface && surfaceColor != palette.recessed
-        val topGlassAlpha = when {
-            isAccentFill -> 0.88f
-            palette.isDark -> 0.62f
-            else -> 0.72f
-        }
-        val bottomGlassAlpha = when {
-            isAccentFill -> 0.76f
-            palette.isDark -> 0.42f
-            else -> 0.52f
-        }
-        val borderStart = if (palette.isDark) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.92f)
-        val borderMid = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.35f)
-        val borderEnd = if (palette.isDark) palette.ambientGlowPrimary else Color.White.copy(alpha = 0.65f)
-        val shadowTint = palette.darkShadow.copy(alpha = if (palette.isDark) 0.55f else 0.45f)
+        val topHighlight = lerp(fill, palette.highlightShadow, if (palette.isDark) 0.25f else 0.42f)
+        val bottomShade = lerp(fill, palette.recessed, if (palette.isDark) 0.22f else 0.28f)
+        val borderStart = palette.highlightShadow.copy(alpha = if (palette.isDark) 0.14f else 0.36f)
+        val borderEnd = palette.darkShadow.copy(alpha = if (palette.isDark) 0.20f else 0.18f)
+        val shadowTint = palette.darkShadow.copy(alpha = if (palette.isDark) 0.34f else 0.22f)
 
         this
             .drawBehind {
-                val offsetPx = (elevation * 0.85f).toPx()
-                val blurPx = (blurRadius * 1.2f).toPx().coerceAtLeast(1f)
+                val offsetPx = (elevation * 0.55f).toPx()
+                val blurPx = (blurRadius * 1.15f).toPx().coerceAtLeast(1f)
                 val radiusPx = cornerRadius.toPx()
 
                 drawIntoCanvas { canvas ->
@@ -103,9 +96,9 @@ fun Modifier.neuExtruded(
                         }
                     }
                     canvas.drawRoundRect(
-                        left = offsetPx * 0.4f,
+                        left = offsetPx * 0.25f,
                         top = offsetPx,
-                        right = size.width + offsetPx * 0.4f,
+                        right = size.width + offsetPx * 0.25f,
                         bottom = size.height + offsetPx,
                         radiusX = radiusPx,
                         radiusY = radiusPx,
@@ -117,8 +110,9 @@ fun Modifier.neuExtruded(
             .background(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        baseFill.copy(alpha = topGlassAlpha),
-                        baseFill.copy(alpha = bottomGlassAlpha)
+                        topHighlight.copy(alpha = if (palette.isDark) 0.82f else 0.88f),
+                        fill.copy(alpha = if (palette.isDark) 0.74f else 0.80f),
+                        bottomShade.copy(alpha = if (palette.isDark) 0.68f else 0.74f)
                     ),
                     start = Offset.Zero,
                     end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
@@ -126,39 +120,39 @@ fun Modifier.neuExtruded(
                 shape = shape
             )
             .border(
-                width = 1.2.dp,
+                width = 0.6.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(borderStart, borderMid, borderEnd),
+                    colors = listOf(borderStart, Color.Transparent, borderEnd),
                     start = Offset.Zero,
                     end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                 ),
                 shape = shape
             )
     } else {
-        val fill = surfaceColor ?: palette.surface
         val lightShadow = palette.highlightShadow
         val darkShadow = palette.darkShadow
-        val rimTopColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f)
-        val rimBottomColor = if (palette.isDark) Color.Black.copy(alpha = 0.30f) else darkShadow.copy(alpha = 0.35f)
+        // Soft surface gradient that seamlessly blends the raised top-left crest into the canvas hue
+        val topSurfaceBlend = lerp(fill, lightShadow, if (palette.isDark) 0.14f else 0.20f)
+        val bottomSurfaceBlend = lerp(fill, darkShadow, if (palette.isDark) 0.08f else 0.06f)
 
         this
             .drawBehind {
-                val offsetPx = elevation.toPx()
-                val blurPx = blurRadius.toPx().coerceAtLeast(1f)
+                val offsetPx = (elevation * 0.62f).toPx()
+                val blurPx = (blurRadius * 1.25f).toPx().coerceAtLeast(1f)
                 val radiusPx = cornerRadius.toPx()
 
                 drawIntoCanvas { canvas ->
                     val lightPaint = Paint().apply {
                         asFrameworkPaint().apply {
                             isAntiAlias = true
-                            color = lightShadow.copy(alpha = if (palette.isDark) 0.55f else 0.92f).toArgb()
+                            color = lightShadow.copy(alpha = if (palette.isDark) 0.36f else 0.65f).toArgb()
                             maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
                         }
                     }
                     val darkPaint = Paint().apply {
                         asFrameworkPaint().apply {
                             isAntiAlias = true
-                            color = darkShadow.copy(alpha = if (palette.isDark) 0.78f else 0.88f).toArgb()
+                            color = darkShadow.copy(alpha = if (palette.isDark) 0.54f else 0.46f).toArgb()
                             maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
                         }
                     }
@@ -184,11 +178,9 @@ fun Modifier.neuExtruded(
                 }
             }
             .clip(shape)
-            .background(fill, shape)
-            .border(
-                width = 1.dp,
+            .background(
                 brush = Brush.linearGradient(
-                    colors = listOf(rimTopColor, Color.Transparent, rimBottomColor),
+                    colors = listOf(topSurfaceBlend, fill, bottomSurfaceBlend),
                     start = Offset.Zero,
                     end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                 ),
@@ -198,12 +190,12 @@ fun Modifier.neuExtruded(
 }
 
 /**
- * Adaptive recessed well modifier supporting both Neuromorphic inner bevels
- * and Glassmorphic translucent smoked wells.
+ * Carved indented well modifier used for all buttons, rail tiles, pills, text fields, and recessed wells
+ * so interactive elements sit pressed into the continuous fluid surface.
  */
 fun Modifier.neuInset(
     cornerRadius: Dp = 18.dp,
-    depth: Dp = 4.dp,
+    depth: Dp = 3.dp,
     surfaceColor: Color? = null
 ): Modifier = composed {
     val palette = LocalNeuPalette.current
@@ -211,17 +203,17 @@ fun Modifier.neuInset(
     val shape = RoundedCornerShape(cornerRadius)
 
     if (palette.style == ThemeStyle.GLASSMORPHIC) {
-        val wellAlpha = if (palette.isDark) 0.45f else 0.52f
-        val rimStart = if (palette.isDark) Color.Black.copy(alpha = 0.45f) else palette.darkShadow.copy(alpha = 0.55f)
-        val rimEnd = if (palette.isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.85f)
+        val wellAlpha = if (palette.isDark) 0.68f else 0.76f
+        val rimStart = palette.darkShadow.copy(alpha = if (palette.isDark) 0.42f else 0.34f)
+        val rimEnd = palette.highlightShadow.copy(alpha = if (palette.isDark) 0.14f else 0.46f)
 
         this
             .clip(shape)
             .background(fill.copy(alpha = wellAlpha), shape)
             .border(
-                width = 1.dp,
+                width = 0.7.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(rimStart, rimEnd),
+                    colors = listOf(rimStart, Color.Transparent, rimEnd),
                     start = Offset.Zero,
                     end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                 ),
@@ -236,7 +228,7 @@ fun Modifier.neuInset(
             .background(fill, shape)
             .drawWithContent {
                 drawContent()
-                val depthPx = depth.toPx()
+                val depthPx = (depth * 0.78f).toPx()
                 val radiusPx = cornerRadius.toPx()
 
                 drawIntoCanvas { canvas ->
@@ -255,16 +247,16 @@ fun Modifier.neuInset(
                         asFrameworkPaint().apply {
                             isAntiAlias = true
                             style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = depthPx * 2.1f
-                            color = darkShadow.copy(alpha = if (palette.isDark) 0.85f else 0.78f).toArgb()
-                            maskFilter = BlurMaskFilter(depthPx * 1.8f, BlurMaskFilter.Blur.NORMAL)
+                            strokeWidth = depthPx * 1.55f
+                            color = darkShadow.copy(alpha = if (palette.isDark) 0.56f else 0.46f).toArgb()
+                            maskFilter = BlurMaskFilter(depthPx * 1.5f, BlurMaskFilter.Blur.NORMAL)
                         }
                     }
                     canvas.drawRoundRect(
                         left = -depthPx,
                         top = -depthPx,
-                        right = size.width + depthPx * 1.4f,
-                        bottom = size.height + depthPx * 1.4f,
+                        right = size.width + depthPx * 1.25f,
+                        bottom = size.height + depthPx * 1.25f,
                         radiusX = radiusPx,
                         radiusY = radiusPx,
                         paint = darkInnerPaint
@@ -274,14 +266,14 @@ fun Modifier.neuInset(
                         asFrameworkPaint().apply {
                             isAntiAlias = true
                             style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = depthPx * 1.8f
-                            color = lightShadow.copy(alpha = if (palette.isDark) 0.55f else 0.90f).toArgb()
-                            maskFilter = BlurMaskFilter(depthPx * 1.6f, BlurMaskFilter.Blur.NORMAL)
+                            strokeWidth = depthPx * 1.35f
+                            color = lightShadow.copy(alpha = if (palette.isDark) 0.28f else 0.56f).toArgb()
+                            maskFilter = BlurMaskFilter(depthPx * 1.4f, BlurMaskFilter.Blur.NORMAL)
                         }
                     }
                     canvas.drawRoundRect(
-                        left = -depthPx * 1.4f,
-                        top = -depthPx * 1.4f,
+                        left = -depthPx * 1.25f,
+                        top = -depthPx * 1.25f,
                         right = size.width + depthPx,
                         bottom = size.height + depthPx,
                         radiusX = radiusPx,
@@ -299,7 +291,7 @@ fun Modifier.neuInset(
 fun NeuCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 24.dp,
-    elevation: Dp = 6.dp,
+    elevation: Dp = 5.dp,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
@@ -307,11 +299,11 @@ fun NeuCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.985f else 1f,
+        targetValue = if (onClick != null && isPressed) 0.988f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "neuCardScale"
     )
-    val effectiveElevation = if (onClick != null && isPressed) (elevation * 0.45f) else elevation
+    val effectiveElevation = if (onClick != null && isPressed) (elevation * 0.5f) else elevation
 
     val baseModifier = modifier
         .graphicsLayer {
@@ -321,7 +313,7 @@ fun NeuCard(
         .neuExtruded(
             cornerRadius = cornerRadius,
             elevation = effectiveElevation,
-            blurRadius = effectiveElevation * 2f
+            blurRadius = effectiveElevation * 2.5f
         )
 
     val finalModifier = if (onClick != null) {
@@ -335,12 +327,21 @@ fun NeuCard(
         baseModifier
     }
 
+    val palette = LocalNeuPalette.current
     Box(
-        modifier = finalModifier.padding(contentPadding),
-        content = content
-    )
+        modifier = finalModifier.padding(contentPadding)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides palette.textPrimary) {
+            content()
+        }
+    }
 }
 
+/**
+ * All interactive buttons are rendered as carved indented wells (`neuInset`) to differentiate them
+ * from the fluid emergent cards. Accented buttons gently tint the indented well and use harmonized
+ * theme-matched ink instead of harsh solid fills or stark white text.
+ */
 @Composable
 fun NeuButton(
     onClick: () -> Unit,
@@ -348,44 +349,49 @@ fun NeuButton(
     enabled: Boolean = true,
     accentColor: Color? = null,
     contentColor: Color? = null,
-    cornerRadius: Dp = 18.dp,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+    cornerRadius: Dp = 16.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed) 0.96f else 1f,
+        targetValue = if (enabled && isPressed) 0.97f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "neuButtonScale"
     )
     val palette = LocalNeuPalette.current
-    val bgColor = when {
-        !enabled -> palette.recessed
-        accentColor != null -> accentColor
-        else -> palette.surface
+    val wellFill = when {
+        !enabled -> palette.recessed.copy(alpha = 0.65f)
+        accentColor != null -> lerp(
+            palette.recessed,
+            accentColor,
+            if (isPressed) 0.24f else 0.16f
+        )
+        isPressed -> lerp(palette.recessed, palette.darkShadow, 0.15f)
+        else -> palette.recessed
     }
     val fgColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        contentColor != null -> contentColor
-        accentColor != null -> Color.White
-        else -> MaterialTheme.colorScheme.onSurface
+        !enabled -> palette.textSecondary.copy(alpha = 0.45f)
+        contentColor != null -> if (palette.isDark) lerp(contentColor, palette.textPrimary, 0.18f) else contentColor
+        accentColor != null -> if (palette.isDark) lerp(accentColor, palette.textPrimary, 0.22f) else accentColor
+        else -> palette.textPrimary
     }
 
-    val shapeModifier = if (isPressed && enabled) {
-        Modifier.neuInset(cornerRadius = cornerRadius, depth = 3.dp, surfaceColor = bgColor)
-    } else {
-        Modifier.neuExtruded(cornerRadius = cornerRadius, elevation = 5.dp, blurRadius = 11.dp, surfaceColor = bgColor)
-    }
+    val wellDepth = if (isPressed && enabled) 4.dp else 2.8.dp
 
     Row(
         modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 46.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .then(shapeModifier)
+            .neuInset(
+                cornerRadius = cornerRadius,
+                depth = wellDepth,
+                surfaceColor = wellFill
+            )
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -403,11 +409,14 @@ fun NeuButton(
     }
 }
 
+/**
+ * Icon buttons are carved indented circular wells (`neuInset`) that deepen when pressed.
+ */
 @Composable
 fun NeuIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
+    size: Dp = 46.dp,
     pressed: Boolean = false,
     accentColor: Color? = null,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -417,17 +426,24 @@ fun NeuIconButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val activePressed = pressed || isPressed
     val palette = LocalNeuPalette.current
-    val fill = accentColor ?: palette.surface
+    val wellFill = when {
+        accentColor != null -> lerp(
+            palette.recessed,
+            accentColor,
+            if (activePressed) 0.24f else 0.15f
+        )
+        activePressed -> lerp(palette.recessed, palette.darkShadow, 0.15f)
+        else -> palette.recessed
+    }
+    val resolvedContentColor = accentColor ?: contentColor
 
     Box(
         modifier = modifier
             .size(size)
-            .then(
-                if (activePressed) {
-                    Modifier.neuInset(cornerRadius = size / 2, depth = 3.dp, surfaceColor = fill)
-                } else {
-                    Modifier.neuExtruded(cornerRadius = size / 2, elevation = 4.dp, blurRadius = 9.dp, surfaceColor = fill)
-                }
+            .neuInset(
+                cornerRadius = size / 2,
+                depth = if (activePressed) 3.8.dp else 2.5.dp,
+                surfaceColor = wellFill
             )
             .clip(CircleShape)
             .clickable(
@@ -438,7 +454,7 @@ fun NeuIconButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
+        CompositionLocalProvider(LocalContentColor provides resolvedContentColor) {
             content()
         }
     }
@@ -451,16 +467,18 @@ fun NeuPillBadge(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNeuPalette.current
+    val tintedWell = lerp(palette.recessed, accentColor, 0.12f)
+    val labelColor = if (palette.isDark) lerp(accentColor, palette.textPrimary, 0.22f) else accentColor
     Box(
         modifier = modifier
-            .neuInset(cornerRadius = 12.dp, depth = 2.dp, surfaceColor = palette.recessed)
+            .neuInset(cornerRadius = 12.dp, depth = 2.dp, surfaceColor = tintedWell)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = accentColor
+            color = labelColor
         )
     }
 }
@@ -488,7 +506,7 @@ fun NeuProgressBar(
                     .clip(RoundedCornerShape((height - 4.dp) / 2))
                     .background(
                         Brush.horizontalGradient(
-                            colors = listOf(accentColor, accentColor.copy(alpha = 0.78f))
+                            colors = listOf(accentColor.copy(alpha = 0.85f), accentColor.copy(alpha = 0.65f))
                         )
                     )
             )
@@ -508,14 +526,15 @@ fun NeuTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
-    val textColor = MaterialTheme.colorScheme.onSurface
-    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val palette = LocalNeuPalette.current
+    val textColor = palette.textPrimary
+    val hintColor = palette.textSecondary.copy(alpha = 0.68f)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .neuInset(cornerRadius = 16.dp, depth = 3.dp)
+            .neuInset(cornerRadius = 16.dp, depth = 2.8.dp)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(10.dp)

@@ -61,6 +61,26 @@ class FlashcardRepository(
     fun resolveMediaFile(fileName: String): File? =
         packageManager.resolveMediaFile(fileName)
 
+    fun savePickedImageToMedia(uri: Uri): String? =
+        packageManager.savePickedImageToMedia(uri)
+
+    fun ensureBundledDiagramFile(): String? =
+        packageManager.ensureBundledDiagramFile(
+            drawableResId = com.example.R.drawable.img_empty_deck_1796409608467,
+            targetFileName = "neuro_synapse_diagram.png"
+        )
+
+    private fun normalizeDeckPath(rawName: String): String {
+        return rawName
+            .replace("\u001F", "::")
+            .split("::")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString("::")
+            .ifBlank { "Untitled Deck" }
+            .take(300)
+    }
+
     suspend fun createDeck(
         name: String,
         description: String,
@@ -69,7 +89,7 @@ class FlashcardRepository(
         val now = System.currentTimeMillis()
         val deck = FlashcardDeck(
             id = UUID.randomUUID().toString(),
-            name = name.trim().ifBlank { "Untitled Deck" }.take(120),
+            name = normalizeDeckPath(name),
             description = description.trim().take(500),
             accentHex = accentHex,
             sourceFormat = "native",
@@ -92,7 +112,7 @@ class FlashcardRepository(
         val existing = dao.getDeckById(deckId) ?: return
         dao.updateDeck(
             existing.copy(
-                name = name.trim().ifBlank { existing.name }.take(120),
+                name = normalizeDeckPath(name.ifBlank { existing.name }),
                 description = description.trim().take(500),
                 accentHex = accentHex,
                 updatedAtMillis = System.currentTimeMillis()
@@ -104,19 +124,31 @@ class FlashcardRepository(
         dao.deleteDeckById(deckId)
     }
 
+    suspend fun deleteDecks(deckIds: List<String>) {
+        deckIds.forEach { id ->
+            dao.deleteDeckById(id)
+        }
+    }
+
+    private fun normalizeNoteType(noteType: String): String {
+        return when (noteType.trim().lowercase()) {
+            "cloze" -> "cloze"
+            "image_occlusion" -> "image_occlusion"
+            else -> "basic"
+        }
+    }
+
     suspend fun addCard(
         deckId: String,
         front: String,
         back: String,
         noteType: String,
-        tags: List<String>
+        tags: List<String>,
+        mediaFiles: List<String> = emptyList()
     ): Flashcard {
         val now = System.currentTimeMillis()
-        val cleanFront = if (noteType == "cloze") {
-            front.trim()
-        } else {
-            front.trim()
-        }.take(4000)
+        val normalizedType = normalizeNoteType(noteType)
+        val cleanFront = front.trim().take(4000)
         val cleanBack = back.trim().take(4000)
 
         val card = Flashcard(
@@ -124,9 +156,9 @@ class FlashcardRepository(
             deckId = deckId,
             front = cleanFront,
             back = cleanBack,
-            noteType = if (noteType == "cloze") "cloze" else "basic",
+            noteType = normalizedType,
             tags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(15),
-            mediaFiles = emptyList(),
+            mediaFiles = mediaFiles.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             state = CardState.NEW.wireValue,
             easeFactor = 2.5,
             intervalDays = 0L,
@@ -148,13 +180,16 @@ class FlashcardRepository(
         back: String,
         noteType: String,
         tags: List<String>,
-        suspended: Boolean
+        suspended: Boolean,
+        mediaFiles: List<String> = card.mediaFiles
     ) {
+        val normalizedType = normalizeNoteType(noteType)
         val updated = card.copy(
             front = front.trim().ifBlank { card.front }.take(4000),
             back = back.trim().take(4000),
-            noteType = if (noteType == "cloze") "cloze" else "basic",
+            noteType = normalizedType,
             tags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(15),
+            mediaFiles = mediaFiles.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             suspended = suspended,
             updatedAtMillis = System.currentTimeMillis()
         )
@@ -230,13 +265,18 @@ class FlashcardRepository(
         val parsedResult = packageManager.importPackage(uri)
         return parsedResult.map { archive ->
             val now = System.currentTimeMillis()
-            val accentPalette = listOf("#0284C7", "#0D9488", "#D97706", "#E05A47", "#16A34A")
+            val accentPalette = listOf("#2B6CB0", "#287A72", "#B77428", "#C05C4B", "#347C52", "#2D798C")
+            val rootAccentMap = mutableMapOf<String, String>()
             val newDecks = mutableListOf<FlashcardDeck>()
             val newCards = mutableListOf<Flashcard>()
 
-            archive.decks.forEachIndexed { index, parsedDeck ->
+            archive.decks.forEach { parsedDeck ->
                 val deckId = UUID.randomUUID().toString()
-                val accent = accentPalette[index % accentPalette.size]
+                val normalizedName = normalizeDeckPath(parsedDeck.name)
+                val rootName = normalizedName.substringBefore("::").lowercase()
+                val accent = rootAccentMap.getOrPut(rootName) {
+                    accentPalette[rootAccentMap.size % accentPalette.size]
+                }
                 val deckCards = parsedDeck.cards.mapIndexed { cIdx, parsedCard ->
                     Flashcard(
                         id = UUID.randomUUID().toString(),
@@ -263,7 +303,7 @@ class FlashcardRepository(
                 newDecks.add(
                     FlashcardDeck(
                         id = deckId,
-                        name = parsedDeck.name,
+                        name = normalizedName,
                         description = parsedDeck.description.ifBlank {
                             "Imported from Anki .${archive.format} package (${deckCards.size} cards)"
                         },
@@ -341,33 +381,62 @@ class FlashcardRepository(
 
     suspend fun seedStarterDecks() {
         val now = System.currentTimeMillis()
-        val deck1Id = UUID.randomUUID().toString()
-        val deck2Id = UUID.randomUUID().toString()
+        val diagramMediaName = ensureBundledDiagramFile()
+        val deck1aId = UUID.randomUUID().toString()
+        val deck1bId = UUID.randomUUID().toString()
+        val deck2aId = UUID.randomUUID().toString()
+        val deck2bId = UUID.randomUUID().toString()
         val deck3Id = UUID.randomUUID().toString()
 
-        val deck1 = FlashcardDeck(
-            id = deck1Id,
-            name = "Cognitive Neuroscience & Memory",
-            description = "Synaptic plasticity, hippocampal consolidation, and spaced repetition principles.",
+        val deck1a = FlashcardDeck(
+            id = deck1aId,
+            name = "Cognitive Neuroscience::Synaptic Plasticity",
+            description = "Long-term potentiation, NMDA receptors, and hippocampal consolidation.",
             accentHex = "#0284C7",
             sourceFormat = "apkg",
-            cardCount = 5L,
-            dueCount = 5L,
-            newCount = 3L,
+            cardCount = 3L,
+            dueCount = 3L,
+            newCount = 2L,
             createdAtMillis = now - 300_000L,
             updatedAtMillis = now
         )
 
-        val deck2 = FlashcardDeck(
-            id = deck2Id,
-            name = "Japanese JLPT N4 Core Vocabulary",
-            description = "Essential kanji compounds, reading pitch, and context sentences.",
-            accentHex = "#0E9F7D",
+        val deck1b = FlashcardDeck(
+            id = deck1bId,
+            name = "Cognitive Neuroscience::Memory & SM-2",
+            description = "Ebbinghaus forgetting curve, spacing effect, and SM-2 ease factors.",
+            accentHex = "#0284C7",
             sourceFormat = "apkg",
-            cardCount = 4L,
-            dueCount = 4L,
+            cardCount = 3L,
+            dueCount = 3L,
+            newCount = 2L,
+            createdAtMillis = now - 280_000L,
+            updatedAtMillis = now
+        )
+
+        val deck2a = FlashcardDeck(
+            id = deck2aId,
+            name = "Japanese JLPT N4::Core Vocabulary",
+            description = "Essential kanji compounds and reading pitch.",
+            accentHex = "#0D9488",
+            sourceFormat = "apkg",
+            cardCount = 3L,
+            dueCount = 3L,
             newCount = 2L,
             createdAtMillis = now - 200_000L,
+            updatedAtMillis = now
+        )
+
+        val deck2b = FlashcardDeck(
+            id = deck2bId,
+            name = "Japanese JLPT N4::Grammar & Cloze",
+            description = "Context sentence cloze deletions.",
+            accentHex = "#0D9488",
+            sourceFormat = "apkg",
+            cardCount = 1L,
+            dueCount = 1L,
+            newCount = 0L,
+            createdAtMillis = now - 180_000L,
             updatedAtMillis = now
         )
 
@@ -385,9 +454,21 @@ class FlashcardRepository(
         )
 
         val cards = listOf(
-            // Deck 1
+            // Deck 1a (Synaptic Plasticity)
             Flashcard(
-                deckId = deck1Id,
+                deckId = deck1aId,
+                front = "Identify the occluded cortical neural hub region in the diagram\n{{c1::image-occlusion:rect:left=0.3100:top=0.2500:width=0.3800:height=0.3000}}\n{{c2::image-occlusion:rect:left=0.6200:top=0.5800:width=0.2600:height=0.2200}}",
+                back = "CA1 Pyramidal Synapse — primary site of NMDA-dependent Long-Term Potentiation (LTP).",
+                noteType = "image_occlusion",
+                tags = listOf("neuroscience", "image-occlusion", "ltp"),
+                mediaFiles = listOfNotNull(diagramMediaName),
+                state = CardState.NEW.wireValue,
+                easeFactor = 2.5,
+                intervalDays = 0L,
+                dueAtMillis = 0L
+            ),
+            Flashcard(
+                deckId = deck1aId,
                 front = "What cellular mechanism underlies long-term synaptic strengthening in the hippocampus?",
                 back = "Long-Term Potentiation (LTP), primarily mediated by NMDA receptor calcium influx and AMPA receptor upregulation.",
                 noteType = "basic",
@@ -398,7 +479,20 @@ class FlashcardRepository(
                 dueAtMillis = 0L
             ),
             Flashcard(
-                deckId = deck1Id,
+                deckId = deck1aId,
+                front = "Which brain structure acts as a fast temporary index for episodic memories before gradual neocortical consolidation during slow-wave sleep?",
+                back = "The Hippocampus (specifically the CA3–CA1 trisynaptic circuit).",
+                noteType = "basic",
+                tags = listOf("neuroscience", "sleep"),
+                state = CardState.REVIEW.wireValue,
+                easeFactor = 2.6,
+                intervalDays = 4L,
+                repetitions = 2L,
+                dueAtMillis = now - 120_000L
+            ),
+            // Deck 1b (Memory & SM-2)
+            Flashcard(
+                deckId = deck1bId,
                 front = "In [ ... ], the spacing effect demonstrates that distributed practice yields exponentially stronger recall than massed cramming.",
                 back = "【Hermann Ebbinghaus's Forgetting Curve (1885)】\n\nEach well-timed active recall flattens the decay slope and multiplies the optimal inter-study interval.",
                 noteType = "cloze",
@@ -410,19 +504,7 @@ class FlashcardRepository(
                 dueAtMillis = now - 60_000L
             ),
             Flashcard(
-                deckId = deck1Id,
-                front = "Which brain structure acts as a fast temporary index for episodic memories before gradual neocortical consolidation during slow-wave sleep?",
-                back = "The Hippocampus (specifically the CA3–CA1 trisynaptic circuit).",
-                noteType = "basic",
-                tags = listOf("neuroscience", "sleep"),
-                state = CardState.REVIEW.wireValue,
-                easeFactor = 2.6,
-                intervalDays = 4L,
-                repetitions = 2L,
-                dueAtMillis = now - 120_000L
-            ),
-            Flashcard(
-                deckId = deck1Id,
+                deckId = deck1bId,
                 front = "What does the Ease Factor (EF) represent in the SM-2 Spaced Repetition algorithm?",
                 back = "The growth multiplier (default 2.50, floor 1.30) applied to a card's current interval whenever it is rated Good or Easy.",
                 noteType = "basic",
@@ -433,7 +515,7 @@ class FlashcardRepository(
                 dueAtMillis = 0L
             ),
             Flashcard(
-                deckId = deck1Id,
+                deckId = deck1bId,
                 front = "Why does active retrieval practice outperform passive re-reading (the Testing Effect)?",
                 back = "Effortful retrieval reconsolidates neural traces and strengthens cue-target pathways, whereas passive familiarity creates an illusion of competence.",
                 noteType = "basic",
@@ -444,9 +526,9 @@ class FlashcardRepository(
                 dueAtMillis = 0L
             ),
 
-            // Deck 2
+            // Deck 2a (Core Vocabulary)
             Flashcard(
-                deckId = deck2Id,
+                deckId = deck2aId,
                 front = "準備 (じゅんび)",
                 back = "Preparation / Arrangement\n\nExample: 旅行の準備をする (To make preparations for a trip).",
                 noteType = "basic",
@@ -457,7 +539,7 @@ class FlashcardRepository(
                 dueAtMillis = 0L
             ),
             Flashcard(
-                deckId = deck2Id,
+                deckId = deck2aId,
                 front = "経験 (けいけん)",
                 back = "Experience\n\nExample: 貴重な経験になりました (It became a valuable experience).",
                 noteType = "basic",
@@ -469,7 +551,19 @@ class FlashcardRepository(
                 dueAtMillis = now - 30_000L
             ),
             Flashcard(
-                deckId = deck2Id,
+                deckId = deck2aId,
+                front = "習慣 (しゅうかん)",
+                back = "Habit / Custom\n\nExample: 毎日カードを復習する習慣 (The habit of reviewing flashcards every day).",
+                noteType = "basic",
+                tags = listOf("jlpt-n4", "vocabulary"),
+                state = CardState.NEW.wireValue,
+                easeFactor = 2.5,
+                intervalDays = 0L,
+                dueAtMillis = 0L
+            ),
+            // Deck 2b (Grammar & Cloze)
+            Flashcard(
+                deckId = deck2bId,
                 front = "約束を [ verb: keep ] ことが大切です。",
                 back = "【守る (まもる)】\n\n約束を守ることが大切です (It is important to keep a promise).",
                 noteType = "cloze",
@@ -479,17 +573,6 @@ class FlashcardRepository(
                 intervalDays = 1L,
                 repetitions = 1L,
                 dueAtMillis = now - 10_000L
-            ),
-            Flashcard(
-                deckId = deck2Id,
-                front = "習慣 (しゅうかん)",
-                back = "Habit / Custom\n\nExample: 毎日カードを復習する習慣 (The habit of reviewing flashcards every day).",
-                noteType = "basic",
-                tags = listOf("jlpt-n4", "vocabulary"),
-                state = CardState.NEW.wireValue,
-                easeFactor = 2.5,
-                intervalDays = 0L,
-                dueAtMillis = 0L
             ),
 
             // Deck 3
@@ -541,6 +624,6 @@ class FlashcardRepository(
             )
         )
 
-        dao.insertDecksWithCards(listOf(deck1, deck2, deck3), cards)
+        dao.insertDecksWithCards(listOf(deck1a, deck1b, deck2a, deck2b, deck3), cards)
     }
 }

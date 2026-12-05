@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.local.MenuBarSide
 import com.example.ui.theme.LocalNeuPalette
@@ -64,6 +65,7 @@ data class RailButtonSpec(
     val selected: Boolean = false,
     val accentColor: Color? = null,
     val badgeText: String? = null,
+    val showLabel: Boolean = true,
     val testTag: String,
     val onClick: () -> Unit
 )
@@ -92,18 +94,18 @@ fun RepositionableRailBar(
     var pillHeightPx by remember { mutableIntStateOf(0) }
 
     val density = LocalDensity.current
-    val itemSlotHeightPx = with(density) { 66.dp.toPx() }
-    val horizontalSwitchThresholdPx = with(density) { 42.dp.toPx() }
+    val itemSlotHeightPx = with(density) { 56.dp.toPx() }
+    val horizontalSwitchThresholdPx = with(density) { 38.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
-            .width(80.dp)
+            .width(60.dp)
             .fillMaxHeight()
             .padding(
-                start = if (side == MenuBarSide.LEFT) 10.dp else 4.dp,
-                end = if (side == MenuBarSide.RIGHT) 10.dp else 4.dp,
-                top = 12.dp,
-                bottom = 12.dp
+                start = if (side == MenuBarSide.LEFT) 6.dp else 2.dp,
+                end = if (side == MenuBarSide.RIGHT) 6.dp else 2.dp,
+                top = 10.dp,
+                bottom = 10.dp
             )
             .testTag(railTestTag)
     ) {
@@ -116,18 +118,18 @@ fun RepositionableRailBar(
                 .fillMaxWidth()
                 .offset { IntOffset(0, topOffsetPx) }
                 .onSizeChanged { pillHeightPx = it.height }
-                .neuExtruded(cornerRadius = 26.dp, elevation = 6.dp, blurRadius = 14.dp)
-                .padding(vertical = 10.dp, horizontal = 8.dp)
+                .neuExtruded(cornerRadius = 20.dp, elevation = 5.dp, blurRadius = 11.dp)
+                .padding(vertical = 8.dp, horizontal = 4.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Subtle Pill Drag Handle: drag vertically to reposition bar, drag horizontally or tap to switch Left/Right side
+            // Compact Pill Drag Handle: drag vertically to reposition bar, drag horizontally or tap to switch Left/Right side
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(22.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = true),
@@ -169,8 +171,8 @@ fun RepositionableRailBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(28.dp)
-                        .height(4.dp)
+                        .width(22.dp)
+                        .height(3.5.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                 )
@@ -192,7 +194,6 @@ fun RepositionableRailBar(
                         dragOffsetY += dy
                         dragOffsetX += dx
 
-                        // Check if user dragged horizontally across screen to switch bar side
                         if (currentSide == MenuBarSide.LEFT && dragOffsetX > horizontalSwitchThresholdPx * 1.3f) {
                             currentOnSwitchSide(MenuBarSide.RIGHT)
                             dragOffsetX = 0f
@@ -201,7 +202,6 @@ fun RepositionableRailBar(
                             dragOffsetX = 0f
                         }
 
-                        // Check if dragged vertically enough to swap with neighbor button
                         val list = currentItems.map { it.id }.toMutableList()
                         val currentIndex = list.indexOf(item.id)
                         if (currentIndex != -1) {
@@ -243,40 +243,47 @@ private fun RailButtonTile(
     val contentColor = when {
         item.selected -> activeAccent
         item.accentColor != null -> item.accentColor
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> palette.textSecondary
     }
 
     val dragScale by animateFloatAsState(
-        targetValue = if (isBeingDragged) 1.08f else 1f,
+        targetValue = if (isBeingDragged) 1.06f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "railItemDragScale"
     )
 
-    val shapeModifier = if (item.selected || isBeingDragged) {
-        Modifier.neuInset(cornerRadius = 18.dp, depth = 3.dp, surfaceColor = palette.recessed)
-    } else {
-        Modifier.neuExtruded(cornerRadius = 18.dp, elevation = 3.dp, blurRadius = 7.dp, surfaceColor = palette.surface)
+    val wellFill = when {
+        item.selected || isBeingDragged -> androidx.compose.ui.graphics.lerp(
+            palette.recessed,
+            activeAccent,
+            0.18f
+        )
+        item.accentColor != null -> androidx.compose.ui.graphics.lerp(
+            palette.recessed,
+            item.accentColor,
+            0.09f
+        )
+        else -> palette.recessed
     }
+
+    val wellDepth = if (item.selected || isBeingDragged) 3.4.dp else 2.4.dp
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minWidth = 52.dp, minHeight = 56.dp)
+            .defaultMinSize(minWidth = 44.dp, minHeight = 46.dp)
             .zIndex(if (isBeingDragged) 10f else 0f)
             .graphicsLayer {
                 translationY = dragTranslationY
                 scaleX = dragScale
                 scaleY = dragScale
             }
-            .then(shapeModifier)
-            .then(
-                if (isBeingDragged) {
-                    Modifier.border(1.5.dp, activeAccent, RoundedCornerShape(18.dp))
-                } else {
-                    Modifier
-                }
+            .neuInset(
+                cornerRadius = 14.dp,
+                depth = wellDepth,
+                surfaceColor = wellFill
             )
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true),
@@ -294,14 +301,14 @@ private fun RailButtonTile(
                     onDragCancel = { onEndDrag() }
                 )
             }
-            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .padding(horizontal = 2.dp, vertical = 6.dp)
             .testTag(item.testTag),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -309,9 +316,9 @@ private fun RailButtonTile(
             ) {
                 Icon(
                     imageVector = item.icon,
-                    contentDescription = item.label,
+                    contentDescription = item.label.ifBlank { item.id },
                     tint = contentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(if (item.showLabel && item.label.isNotBlank()) 18.dp else 22.dp)
                 )
 
                 if (!item.badgeText.isNullOrBlank()) {
@@ -319,12 +326,12 @@ private fun RailButtonTile(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .clip(CircleShape)
-                            .background(activeAccent.copy(alpha = 0.18f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .background(activeAccent.copy(alpha = 0.20f))
+                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
                     ) {
                         Text(
                             text = item.badgeText,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
                             color = activeAccent,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -333,14 +340,16 @@ private fun RailButtonTile(
                 }
             }
 
-            Text(
-                text = item.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (item.selected) MaterialTheme.colorScheme.onSurface else contentColor,
-                fontWeight = if (item.selected || item.accentColor != null) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (item.showLabel && item.label.isNotBlank()) {
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 11.sp),
+                    color = if (item.selected) MaterialTheme.colorScheme.onSurface else contentColor,
+                    fontWeight = if (item.selected || item.accentColor != null) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

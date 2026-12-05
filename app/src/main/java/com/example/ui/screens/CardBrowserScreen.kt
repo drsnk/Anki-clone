@@ -1,25 +1,41 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.RestartAlt
@@ -32,15 +48,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.anki.ImageOcclusionHelper
+import com.example.data.anki.ImageOcclusionRect
 import com.example.data.model.CardState
 import com.example.data.model.DeckWithMetrics
 import com.example.data.model.Flashcard
@@ -49,10 +77,13 @@ import com.example.ui.components.NeuCard
 import com.example.ui.components.NeuIconButton
 import com.example.ui.components.NeuPillBadge
 import com.example.ui.components.NeuTextField
+import com.example.ui.components.neuInset
 import com.example.ui.theme.RatingAgainColor
 import com.example.ui.theme.RatingEasyColor
 import com.example.ui.theme.RatingGoodColor
 import com.example.ui.theme.RatingHardColor
+import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun CardBrowserScreen(
@@ -64,11 +95,14 @@ fun CardBrowserScreen(
     onSelectStateFilter: (String?) -> Unit,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
-    onAddCard: (deckId: String, front: String, back: String, noteType: String, tags: String) -> Unit,
-    onUpdateCard: (card: Flashcard, front: String, back: String, noteType: String, tags: String, suspended: Boolean) -> Unit,
+    onAddCard: (deckId: String, front: String, back: String, noteType: String, tags: String, mediaFiles: List<String>) -> Unit,
+    onUpdateCard: (card: Flashcard, front: String, back: String, noteType: String, tags: String, suspended: Boolean, mediaFiles: List<String>) -> Unit,
     onToggleSuspend: (Flashcard) -> Unit,
     onResetProgress: (Flashcard) -> Unit,
     onDeleteCard: (Flashcard) -> Unit,
+    resolveMediaFile: (String) -> File? = { null },
+    onSavePickedImage: (Uri) -> String? = { null },
+    onLoadSampleImage: () -> String? = { null },
     modifier: Modifier = Modifier
 ) {
     var showAddCardDialog by rememberSaveable { mutableStateOf(false) }
@@ -196,7 +230,7 @@ fun CardBrowserScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Try clearing your search filters or add a new Basic or Cloze card.",
+                            text = "Try clearing your search filters or add a new Basic, Cloze, or Image Occlusion card.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -225,9 +259,12 @@ fun CardBrowserScreen(
         CardEditorDialog(
             deckName = deckMap[activeTargetDeckId] ?: "Selected Deck",
             initialCard = null,
+            resolveMediaFile = resolveMediaFile,
+            onSavePickedImage = onSavePickedImage,
+            onLoadSampleImage = onLoadSampleImage,
             onDismiss = { showAddCardDialog = false },
-            onConfirm = { front, back, noteType, tags, _ ->
-                onAddCard(activeTargetDeckId, front, back, noteType, tags)
+            onConfirm = { front, back, noteType, tags, _, mediaFiles ->
+                onAddCard(activeTargetDeckId, front, back, noteType, tags, mediaFiles)
                 showAddCardDialog = false
             }
         )
@@ -237,9 +274,12 @@ fun CardBrowserScreen(
         CardEditorDialog(
             deckName = deckMap[target.deckId] ?: "Deck",
             initialCard = target,
+            resolveMediaFile = resolveMediaFile,
+            onSavePickedImage = onSavePickedImage,
+            onLoadSampleImage = onLoadSampleImage,
             onDismiss = { editingCard = null },
-            onConfirm = { front, back, noteType, tags, suspended ->
-                onUpdateCard(target, front, back, noteType, tags, suspended)
+            onConfirm = { front, back, noteType, tags, suspended, mediaFiles ->
+                onUpdateCard(target, front, back, noteType, tags, suspended, mediaFiles)
                 editingCard = null
             }
         )
@@ -282,6 +322,16 @@ private fun BrowserCardRow(
         else -> RatingHardColor
     }
 
+    val isImageOcclusion = card.noteType == "image_occlusion" || ImageOcclusionHelper.isImageOcclusionSyntax(card.front)
+    val displayTitle = remember(card.front, isImageOcclusion) {
+        if (isImageOcclusion) {
+            ImageOcclusionHelper.parseFrontPayload(card.front).headerPrompt
+        } else {
+            card.front
+        }
+    }
+    val typeBadgeLabel = if (isImageOcclusion) "IMAGE OCCLUSION" else card.noteType.uppercase()
+
     NeuCard(
         cornerRadius = 22.dp,
         elevation = 5.dp,
@@ -302,7 +352,7 @@ private fun BrowserCardRow(
                         accentColor = stateColor
                     )
                     NeuPillBadge(
-                        text = card.noteType.uppercase(),
+                        text = typeBadgeLabel,
                         accentColor = MaterialTheme.colorScheme.secondary
                     )
                 }
@@ -315,7 +365,7 @@ private fun BrowserCardRow(
             }
 
             Text(
-                text = card.front,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -388,14 +438,69 @@ private fun BrowserCardRow(
 fun CardEditorDialog(
     deckName: String,
     initialCard: Flashcard?,
+    resolveMediaFile: (String) -> File? = { null },
+    onSavePickedImage: (Uri) -> String? = { null },
+    onLoadSampleImage: () -> String? = { null },
     onDismiss: () -> Unit,
-    onConfirm: (front: String, back: String, noteType: String, tags: String, suspended: Boolean) -> Unit
+    onConfirm: (front: String, back: String, noteType: String, tags: String, suspended: Boolean, mediaFiles: List<String>) -> Unit
 ) {
-    var noteType by rememberSaveable { mutableStateOf(initialCard?.noteType ?: "basic") }
-    var front by rememberSaveable { mutableStateOf(initialCard?.front ?: "") }
+    val initialParsedIo = remember(initialCard) {
+        if (initialCard != null && (initialCard.noteType == "image_occlusion" || ImageOcclusionHelper.isImageOcclusionSyntax(initialCard.front))) {
+            ImageOcclusionHelper.parseFrontPayload(initialCard.front)
+        } else {
+            null
+        }
+    }
+
+    var noteType by rememberSaveable {
+        mutableStateOf(
+            if (initialParsedIo != null) "image_occlusion" else (initialCard?.noteType ?: "basic")
+        )
+    }
+    var front by rememberSaveable {
+        mutableStateOf(
+            initialParsedIo?.headerPrompt ?: (initialCard?.front ?: "")
+        )
+    }
     var back by rememberSaveable { mutableStateOf(initialCard?.back ?: "") }
     var tags by rememberSaveable { mutableStateOf(initialCard?.tags?.joinToString(", ") ?: "") }
     var suspended by rememberSaveable { mutableStateOf(initialCard?.suspended ?: false) }
+
+    var mediaFileName by rememberSaveable {
+        mutableStateOf(initialCard?.mediaFiles?.firstOrNull() ?: "")
+    }
+    var targetMaskOrd by rememberSaveable {
+        mutableIntStateOf(initialParsedIo?.targetOrd ?: 1)
+    }
+    val occlusionRects = remember(initialCard?.id) {
+        mutableStateListOf<ImageOcclusionRect>().apply {
+            if (initialParsedIo != null && initialParsedIo.rects.isNotEmpty()) {
+                addAll(initialParsedIo.rects)
+            } else {
+                add(
+                    ImageOcclusionRect(
+                        id = 1,
+                        left = 0.28f,
+                        top = 0.28f,
+                        width = 0.36f,
+                        height = 0.24f,
+                        isTarget = true
+                    )
+                )
+            }
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val savedName = onSavePickedImage(uri)
+            if (!savedName.isNullOrBlank()) {
+                mediaFileName = savedName
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -414,27 +519,51 @@ fun CardEditorDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Note Type Switcher: Basic vs Cloze
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Note Type Switcher: Basic, Cloze, Image Occlusion
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     NeuButton(
                         onClick = { noteType = "basic" },
                         accentColor = if (noteType == "basic") MaterialTheme.colorScheme.primary else null,
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 14.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Basic (Front/Back)")
+                        Text("Basic", maxLines = 1)
                     }
                     NeuButton(
                         onClick = { noteType = "cloze" },
                         accentColor = if (noteType == "cloze") MaterialTheme.colorScheme.secondary else null,
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 14.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cloze Deletion")
+                        Text("Cloze", maxLines = 1)
+                    }
+                    NeuButton(
+                        onClick = {
+                            noteType = "image_occlusion"
+                            if (mediaFileName.isBlank()) {
+                                val sample = onLoadSampleImage()
+                                if (!sample.isNullOrBlank()) {
+                                    mediaFileName = sample
+                                }
+                            }
+                            if (front.isBlank()) {
+                                front = "Identify the occluded region"
+                            }
+                        },
+                        accentColor = if (noteType == "image_occlusion") MaterialTheme.colorScheme.tertiary else null,
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .testTag("note_type_image_occlusion_button")
+                    ) {
+                        Text("Occlusion", maxLines = 1)
                     }
                 }
 
@@ -465,22 +594,189 @@ fun CardEditorDialog(
                     }
                 }
 
+                if (noteType == "image_occlusion") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        NeuButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pick Image", style = MaterialTheme.typography.labelSmall)
+                        }
+
+                        NeuButton(
+                            onClick = {
+                                val nextId = (occlusionRects.maxOfOrNull { it.id } ?: 0) + 1
+                                val offsetStep = ((nextId - 1) % 4) * 0.08f
+                                occlusionRects.add(
+                                    ImageOcclusionRect(
+                                        id = nextId,
+                                        left = (0.18f + offsetStep).coerceAtMost(0.65f),
+                                        top = (0.20f + offsetStep).coerceAtMost(0.65f),
+                                        width = 0.30f,
+                                        height = 0.20f,
+                                        isTarget = occlusionRects.isEmpty()
+                                    )
+                                )
+                                if (occlusionRects.size == 1) {
+                                    targetMaskOrd = nextId
+                                }
+                            },
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("add_occlusion_mask_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CropFree,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("+ Mask (${occlusionRects.size})", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    val resolvedImageFile = remember(mediaFileName) {
+                        if (mediaFileName.isNotBlank()) resolveMediaFile(mediaFileName) else null
+                    }
+
+                    if (resolvedImageFile != null && resolvedImageFile.exists()) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neuInset(cornerRadius = 16.dp, depth = 2.5.dp)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .aspectRatio(1.35f)
+                        ) {
+                            val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                            val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                            val density = LocalDensity.current
+
+                            AsyncImage(
+                                model = resolvedImageFile,
+                                contentDescription = "Occlusion Base Image",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            occlusionRects.forEachIndexed { index, rect ->
+                                val isTarget = rect.id == targetMaskOrd
+                                val leftPx = (rect.left * boxW).roundToInt()
+                                val topPx = (rect.top * boxH).roundToInt()
+                                val widthDp = with(density) { (rect.width * boxW).coerceAtLeast(24f).toDp() }
+                                val heightDp = with(density) { (rect.height * boxH).coerceAtLeast(20f).toDp() }
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset { IntOffset(leftPx, topPx) }
+                                        .size(width = widthDp, height = heightDp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (isTarget) RatingAgainColor.copy(alpha = 0.85f)
+                                            else RatingHardColor.copy(alpha = 0.78f)
+                                        )
+                                        .border(
+                                            width = if (isTarget) 2.dp else 1.dp,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable {
+                                            targetMaskOrd = rect.id
+                                        }
+                                        .pointerInput(rect.id) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val currentIdx = occlusionRects.indexOfFirst { it.id == rect.id }
+                                                if (currentIdx != -1) {
+                                                    val cur = occlusionRects[currentIdx]
+                                                    occlusionRects[currentIdx] = cur.copy(
+                                                        left = cur.left + (dragAmount.x / boxW),
+                                                        top = cur.top + (dragAmount.y / boxH)
+                                                    ).clamped()
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isTarget) "Target #${rect.id}" else "#${rect.id}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.surface
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Drag boxes to position • Tap box to set target",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (occlusionRects.size > 1) {
+                                Text(
+                                    text = "Remove last",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RatingAgainColor,
+                                    modifier = Modifier.clickable {
+                                        if (occlusionRects.size > 1) {
+                                            occlusionRects.removeAt(occlusionRects.lastIndex)
+                                            if (occlusionRects.none { it.id == targetMaskOrd }) {
+                                                targetMaskOrd = occlusionRects.first().id
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 NeuTextField(
                     value = front,
                     onValueChange = { front = it },
-                    placeholder = if (noteType == "cloze") "Cloze text (e.g. The {{c1::mitochondria}} generates ATP)"
-                    else "Front prompt / question...",
-                    singleLine = false,
-                    minLines = 2,
-                    maxLines = 5,
+                    placeholder = when (noteType) {
+                        "cloze" -> "Cloze text (e.g. The {{c1::mitochondria}} generates ATP)"
+                        "image_occlusion" -> "Header prompt (e.g. Identify the occluded structure)"
+                        else -> "Front prompt / question..."
+                    },
+                    singleLine = noteType == "image_occlusion",
+                    minLines = if (noteType == "image_occlusion") 1 else 2,
+                    maxLines = if (noteType == "image_occlusion") 2 else 5,
                     modifier = Modifier.testTag("dialog_card_front_input")
                 )
 
                 NeuTextField(
                     value = back,
                     onValueChange = { back = it },
-                    placeholder = if (noteType == "cloze") "Extra notes shown on back (optional)..."
-                    else "Back answer / explanation...",
+                    placeholder = when (noteType) {
+                        "cloze" -> "Extra notes shown on back (optional)..."
+                        "image_occlusion" -> "Answer label & remarks shown when mask is revealed..."
+                        else -> "Back answer / explanation..."
+                    },
                     singleLine = false,
                     minLines = 2,
                     maxLines = 5,
@@ -513,9 +809,30 @@ fun CardEditorDialog(
             }
         },
         confirmButton = {
+            val isValid = if (noteType == "image_occlusion") {
+                mediaFileName.isNotBlank() && occlusionRects.isNotEmpty()
+            } else {
+                front.isNotBlank()
+            }
             NeuButton(
-                onClick = { onConfirm(front, back, noteType, tags, suspended) },
-                enabled = front.isNotBlank(),
+                onClick = {
+                    val encodedFront = if (noteType == "image_occlusion") {
+                        ImageOcclusionHelper.encodeFrontPayload(
+                            headerPrompt = front,
+                            targetOrd = targetMaskOrd,
+                            rects = occlusionRects.map { it.copy(isTarget = it.id == targetMaskOrd) }
+                        )
+                    } else {
+                        front
+                    }
+                    val finalMedia = if (noteType == "image_occlusion" && mediaFileName.isNotBlank()) {
+                        listOf(mediaFileName)
+                    } else {
+                        initialCard?.mediaFiles ?: emptyList()
+                    }
+                    onConfirm(encodedFront, back, noteType, tags, suspended, finalMedia)
+                },
+                enabled = isValid,
                 accentColor = MaterialTheme.colorScheme.primary,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 modifier = Modifier.testTag("dialog_card_save_button")
