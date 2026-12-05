@@ -22,27 +22,28 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK Licenses & Install SDK 35
+      - name: Install Android SDK Platform 35
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(which sdkmanager)
+          fi
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Normalize AI Studio Config for Public Maven & AGP
+      - name: Normalize AI Studio Project for Public AGP 8 & Maven Central
         run: |
           # 1. Remove any duplicate default .webp launcher icons if custom .png icons exist
           if ls app/src/main/res/mipmap-*/ic_launcher.png >/dev/null 2>&1; then
             rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
           fi
 
-          # 2. Ensure .env exists for Secrets Gradle Plugin
+          # 2. Ensure .env exists
           if [ ! -f .env ]; then
             cp .env.example .env || touch .env
           fi
 
-          # 3. Generate debug.keystore required by signingConfigs.debugConfig if not committed
+          # 3. Generate debug.keystore required by signingConfigs.debugConfig
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -55,53 +56,122 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          # 4. Map AI Studio internal container versions to public Maven Central / Google Maven releases
+          # 4. Patch Gradle wrapper, settings, version catalog, and build scripts for public Maven
           python3 - << 'EOF'
           from pathlib import Path
           import re
 
+          # 4a. Fix gradle-wrapper.properties so setup-gradle sees a valid public Gradle release
+          wrapper_props = Path("gradle/wrapper/gradle-wrapper.properties")
+          if wrapper_props.exists():
+              w_text = wrapper_props.read_text()
+              w_text = re.sub(
+                  r'distributionUrl=.*',
+                  r'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.11.1-bin.zip',
+                  w_text
+              )
+              wrapper_props.write_text(w_text)
+
+          # 4b. Normalize settings.gradle.kts foojay plugin version to public Gradle Plugin Portal version
+          settings_path = Path("settings.gradle.kts")
+          if settings_path.exists():
+              s_text = settings_path.read_text()
+              s_text = s_text.replace(
+                  'id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"',
+                  'id("org.gradle.toolchains.foojay-resolver-convention") version "0.8.0"'
+              )
+              settings_path.write_text(s_text)
+
+          # 4c. Map AI Studio internal versions in libs.versions.toml to public Google Maven / Maven Central versions
           toml_path = Path("gradle/libs.versions.toml")
           if toml_path.exists():
               text = toml_path.read_text()
               replacements = {
                   r'agp\s*=\s*"[^"]+"': 'agp = "8.7.3"',
-                  r'kotlin\s*=\s*"[^"]+"': 'kotlin = "2.1.10"',
-                  r'googleDevtoolsKsp\s*=\s*"[^"]+"': 'googleDevtoolsKsp = "2.1.10-1.0.31"',
+                  r'kotlin\s*=\s*"[^"]+"': 'kotlin = "2.0.21"',
+                  r'googleDevtoolsKsp\s*=\s*"[^"]+"': 'googleDevtoolsKsp = "2.0.21-1.0.28"',
                   r'coreKtx\s*=\s*"[^"]+"': 'coreKtx = "1.15.0"',
+                  r'activityCompose\s*=\s*"[^"]+"': 'activityCompose = "1.9.3"',
+                  r'navigationCompose\s*=\s*"[^"]+"': 'navigationCompose = "2.8.5"',
+                  r'roomRuntime\s*=\s*"[^"]+"': 'roomRuntime = "2.6.1"',
+                  r'roomKtx\s*=\s*"[^"]+"': 'roomKtx = "2.6.1"',
+                  r'roomCompiler\s*=\s*"[^"]+"': 'roomCompiler = "2.6.1"',
+                  r'datastorePreferences\s*=\s*"[^"]+"': 'datastorePreferences = "1.1.1"',
+                  r'kotlinxCoroutinesTest\s*=\s*"[^"]+"': 'kotlinxCoroutinesTest = "1.9.0"',
+                  r'kotlinxCoroutinesAndroid\s*=\s*"[^"]+"': 'kotlinxCoroutinesAndroid = "1.9.0"',
+                  r'kotlinxCoroutinesCore\s*=\s*"[^"]+"': 'kotlinxCoroutinesCore = "1.9.0"',
                   r'junitVersion\s*=\s*"[^"]+"': 'junitVersion = "1.2.1"',
                   r'espressoCore\s*=\s*"[^"]+"': 'espressoCore = "3.6.1"',
-                  r'robolectric\s*=\s*"[^"]+"': 'robolectric = "4.14.1"',
-                  r'firebaseBom\s*=\s*"[^"]+"': 'firebaseBom = "33.9.0"',
+                  r'robolectric\s*=\s*"[^"]+"': 'robolectric = "4.13"',
+                  r'firebaseBom\s*=\s*"[^"]+"': 'firebaseBom = "33.7.0"',
                   r'googleServices\s*=\s*"[^"]+"': 'googleServices = "4.4.2"',
               }
               for pattern, repl in replacements.items():
                   text = re.sub(pattern, repl, text)
+              if "kotlin-android" not in text:
+                  text = text.rstrip() + '\nkotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }\n'
               toml_path.write_text(text)
 
+          # 4d. Update root build.gradle.kts to include kotlin-android
+          root_gradle = Path("build.gradle.kts")
+          if root_gradle.exists():
+              root_gradle.write_text(
+                  'plugins {\n'
+                  '  alias(libs.plugins.android.application) apply false\n'
+                  '  alias(libs.plugins.kotlin.android) apply false\n'
+                  '  alias(libs.plugins.kotlin.compose) apply false\n'
+                  '  alias(libs.plugins.google.devtools.ksp) apply false\n'
+                  '}\n'
+              )
+
+          # 4e. Update app/build.gradle.kts for AGP 8.7.3 + Kotlin 2.0.21
           app_gradle_path = Path("app/build.gradle.kts")
           if app_gradle_path.exists():
-              gradle_text = app_gradle_path.read_text()
-              gradle_text = re.sub(
+              g = app_gradle_path.read_text()
+              g = re.sub(r'import\s+com\.google\.gms\.googleservices\.[^\n]+\n', '', g)
+              g = re.sub(r'alias\(libs\.plugins\.google\.services\)\s*\n', '', g)
+              g = re.sub(r'alias\(libs\.plugins\.secrets\)\s*\n', '', g)
+              g = re.sub(r'secrets\s*\{[^}]*\}\s*\n?', '', g)
+              g = re.sub(r'googleServices\s*\{[^}]*\}\s*\n?', '', g)
+              g = re.sub(r'implementation\(platform\(libs\.firebase\.bom\)\)\s*\n', '', g)
+              if 'alias(libs.plugins.kotlin.android)' not in g:
+                  g = g.replace(
+                      'alias(libs.plugins.android.application)',
+                      'alias(libs.plugins.android.application)\n  alias(libs.plugins.kotlin.android)'
+                  )
+              g = re.sub(
                   r'compileSdk\s*\{[^}]*\{[^}]*\}[^}]*\}',
                   'compileSdk = 35',
-                  gradle_text
+                  g
               )
-              gradle_text = re.sub(
+              g = re.sub(
                   r'targetSdk\s*=\s*\d+',
                   'targetSdk = 35',
-                  gradle_text
+                  g
               )
-              app_gradle_path.write_text(gradle_text)
+              if 'kotlinOptions' not in g:
+                  g = g.replace(
+                      'targetCompatibility = JavaVersion.VERSION_11\n  }',
+                      'targetCompatibility = JavaVersion.VERSION_11\n  }\n  kotlinOptions {\n    jvmTarget = "11"\n  }'
+                  )
+              app_gradle_path.write_text(g)
 
+          # 4f. Normalize gradle.properties for CI runner
           props_path = Path("gradle.properties")
           if props_path.exists():
               props_text = props_path.read_text()
-              props_text = props_text.replace("kotlin.compiler.execution.strategy=in-process", "# kotlin.compiler.execution.strategy=in-process")
-              props_text = props_text.replace("org.gradle.configuration-cache=true", "org.gradle.configuration-cache=false")
+              props_text = props_text.replace(
+                  "kotlin.compiler.execution.strategy=in-process",
+                  "# kotlin.compiler.execution.strategy=in-process"
+              )
+              props_text = props_text.replace(
+                  "org.gradle.configuration-cache=true",
+                  "org.gradle.configuration-cache=false"
+              )
               props_path.write_text(props_text)
           EOF
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
