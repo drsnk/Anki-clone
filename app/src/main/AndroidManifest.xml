@@ -25,6 +25,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".widget.NeuDeckStudyWidgetProvider"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_FLIP_CARD" />
+                <action android:name="com.example.widget.ACTION_SKIP_CARD" />
+                <action android:name="com.example.widget.ACTION_CYCLE_DECK" />
+                <action android:name="com.example.widget.ACTION_RATE_AGAIN" />
+                <action android:name="com.example.widget.ACTION_RATE_HARD" />
+                <action android:name="com.example.widget.ACTION_RATE_GOOD" />
+                <action android:name="com.example.widget.ACTION_RATE_EASY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/neudeck_study_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

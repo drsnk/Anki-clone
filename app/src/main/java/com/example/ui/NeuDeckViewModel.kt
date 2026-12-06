@@ -20,9 +20,13 @@ import com.example.data.model.FlashcardDeck
 import com.example.data.model.ReviewLog
 import com.example.data.model.ReviewRating
 import com.example.data.repository.FlashcardRepository
+import com.example.ui.screens.CustomStudyConfig
+import com.example.ui.screens.filterCardsForCustomStudy
 import com.example.ui.theme.HighlightPreset
 import com.example.ui.theme.ThemeColorMode
 import com.example.ui.theme.ThemeStyle
+import com.example.widget.NeuDeckStudyWidgetProvider
+import com.example.widget.NeuDeckWidgetPluginManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -169,6 +173,16 @@ class NeuDeckViewModel(
         viewModelScope.launch {
             repository.seedStarterDecksIfEmpty()
         }
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { current ->
+                if (NeuDeckWidgetPluginManager.isPluginEnabled(appContext) != current.widgetPluginEnabled) {
+                    NeuDeckWidgetPluginManager.setPluginEnabled(appContext, current.widgetPluginEnabled)
+                }
+                if (NeuDeckWidgetPluginManager.getTargetDeckId(appContext) != current.widgetTargetDeckId) {
+                    NeuDeckWidgetPluginManager.setTargetDeckId(appContext, current.widgetTargetDeckId)
+                }
+            }
+        }
     }
 
     fun setThemeStyle(style: ThemeStyle) {
@@ -252,6 +266,67 @@ class NeuDeckViewModel(
     fun setShowCardMetadataOnStudy(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setShowCardMetadataOnStudy(enabled)
+        }
+    }
+
+    fun setCardDimensions(widthFraction: Float, heightFraction: Float) {
+        viewModelScope.launch {
+            settingsRepository.setCardDimensions(widthFraction, heightFraction)
+        }
+    }
+
+    fun setWidgetPluginEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setWidgetPluginEnabled(enabled)
+            NeuDeckWidgetPluginManager.setPluginEnabled(appContext, enabled)
+            _bannerMessage.value = if (enabled) {
+                BannerMessage(
+                    title = "Widget Plugin Active",
+                    detail = "Home Screen revision widget enabled (event-driven, zero polling)."
+                )
+            } else {
+                BannerMessage(
+                    title = "Widget Plugin Unloaded",
+                    detail = "Receiver disabled at OS level to save RAM, CPU & battery."
+                )
+            }
+        }
+    }
+
+    fun setWidgetTargetDeckId(deckId: String) {
+        viewModelScope.launch {
+            settingsRepository.setWidgetTargetDeckId(deckId)
+            NeuDeckWidgetPluginManager.setTargetDeckId(appContext, deckId)
+        }
+    }
+
+    fun requestPinHomeWidget() {
+        viewModelScope.launch {
+            if (!settings.value.widgetPluginEnabled) {
+                settingsRepository.setWidgetPluginEnabled(true)
+                NeuDeckWidgetPluginManager.setPluginEnabled(appContext, true)
+            }
+            val pinned = NeuDeckWidgetPluginManager.requestPinWidgetToHomeScreen(appContext)
+            _bannerMessage.value = if (pinned) {
+                BannerMessage(
+                    title = "Add to Home Screen",
+                    detail = "Confirm the launcher prompt to place the NeuDeck Study Widget."
+                )
+            } else {
+                BannerMessage(
+                    title = "Widget Ready",
+                    detail = "Long-press your Home Screen -> Widgets -> NeuDeck Study Widget."
+                )
+            }
+        }
+    }
+
+    fun rateCardFromWidgetPreview(card: Flashcard, rating: ReviewRating) {
+        viewModelScope.launch {
+            repository.submitCardReview(card, rating, 3000L)
+            if (settings.value.widgetPluginEnabled) {
+                NeuDeckStudyWidgetProvider.refreshAllWidgetsAsync(appContext)
+            }
         }
     }
 
@@ -361,6 +436,37 @@ class NeuDeckViewModel(
         )
     }
 
+    fun startCustomStudySession(config: CustomStudyConfig) {
+        val targetIds = config.selectedDeckIds.distinct()
+        if (targetIds.isEmpty()) return
+        val filteredQueue = filterCardsForCustomStudy(
+            allCards = allCards.value,
+            config = config,
+            nowMillis = System.currentTimeMillis()
+        )
+        if (filteredQueue.isEmpty()) {
+            _bannerMessage.value = BannerMessage(
+                title = "No Matching Cards",
+                detail = "Adjust your custom study filters or deck selection.",
+                isError = true
+            )
+            return
+        }
+
+        _studySession.value = StudySessionUiState(
+            deckId = targetIds.first(),
+            deckIds = targetIds,
+            deckName = config.sessionTitle,
+            queue = filteredQueue,
+            currentIndex = 0,
+            isFlipped = false,
+            isCramMode = !config.onlyDueNow,
+            completedCount = 0,
+            correctCount = 0,
+            cardShownAtMillis = System.currentTimeMillis()
+        )
+    }
+
     fun flipStudyCard() {
         _studySession.update { session ->
             session?.copy(isFlipped = !session.isFlipped)
@@ -375,6 +481,9 @@ class NeuDeckViewModel(
 
         viewModelScope.launch {
             val updatedCard = repository.submitCardReview(card, rating, elapsed)
+            if (settings.value.widgetPluginEnabled) {
+                NeuDeckStudyWidgetProvider.refreshAllWidgetsAsync(appContext)
+            }
             _studySession.update { current ->
                 if (current == null) return@update null
                 val requeue = shouldRequeueAgain && rating == ReviewRating.AGAIN

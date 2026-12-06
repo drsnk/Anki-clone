@@ -658,13 +658,16 @@ fun CardEditorDialog(
                     }
 
                     if (resolvedImageFile != null && resolvedImageFile.exists()) {
+                        val editorAspectRatio = remember(resolvedImageFile.absolutePath) {
+                            ImageOcclusionHelper.resolveImageAspectRatio(resolvedImageFile) ?: 1.33f
+                        }
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .neuInset(cornerRadius = 16.dp, depth = 2.5.dp)
                                 .padding(6.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .aspectRatio(1.35f)
+                                .aspectRatio(editorAspectRatio)
                         ) {
                             val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                             val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -673,7 +676,7 @@ fun CardEditorDialog(
                             AsyncImage(
                                 model = resolvedImageFile,
                                 contentDescription = "Occlusion Base Image",
-                                contentScale = ContentScale.FillBounds,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()
                             )
 

@@ -26,7 +26,7 @@ enum class MenuBarSide(val wireValue: String, val label: String) {
     }
 }
 
-val DEFAULT_MENU_BUTTON_ORDER = listOf("decks", "add_deck", "search", "browser", "stats", "settings")
+val DEFAULT_MENU_BUTTON_ORDER = listOf("decks", "browser", "stats", "settings")
 val DEFAULT_STUDY_BUTTON_ORDER = listOf("back", "flip", "again", "hard", "good", "easy")
 
 data class AppSettings(
@@ -42,7 +42,11 @@ data class AppSettings(
     val startingEaseFactor: Double = 2.50,
     val requeueLapsedCardsInSession: Boolean = true,
     val flipAnimationMs: Int = 380,
-    val showCardMetadataOnStudy: Boolean = true
+    val showCardMetadataOnStudy: Boolean = true,
+    val cardWidthFraction: Float = 0.94f,
+    val cardHeightFraction: Float = 0.62f,
+    val widgetPluginEnabled: Boolean = false,
+    val widgetTargetDeckId: String = ""
 )
 
 class UserSettingsRepository(private val context: Context) {
@@ -61,6 +65,10 @@ class UserSettingsRepository(private val context: Context) {
         val REQUEUE_LAPSED = booleanPreferencesKey("requeue_lapsed")
         val FLIP_ANIMATION_MS = intPreferencesKey("flip_animation_ms")
         val SHOW_CARD_META = booleanPreferencesKey("show_card_meta")
+        val CARD_WIDTH_FRACTION = floatPreferencesKey("card_width_fraction")
+        val CARD_HEIGHT_FRACTION = floatPreferencesKey("card_height_fraction")
+        val WIDGET_PLUGIN_ENABLED = booleanPreferencesKey("widget_plugin_enabled")
+        val WIDGET_TARGET_DECK_ID = stringPreferencesKey("widget_target_deck_id")
     }
 
     val settingsFlow: Flow<AppSettings> = context.neuDeckDataStore.data.map { prefs ->
@@ -91,7 +99,11 @@ class UserSettingsRepository(private val context: Context) {
             startingEaseFactor = prefs[Keys.STARTING_EASE] ?: 2.50,
             requeueLapsedCardsInSession = prefs[Keys.REQUEUE_LAPSED] ?: true,
             flipAnimationMs = prefs[Keys.FLIP_ANIMATION_MS] ?: 380,
-            showCardMetadataOnStudy = prefs[Keys.SHOW_CARD_META] ?: true
+            showCardMetadataOnStudy = prefs[Keys.SHOW_CARD_META] ?: true,
+            cardWidthFraction = (prefs[Keys.CARD_WIDTH_FRACTION] ?: 0.94f).coerceIn(0.55f, 1.0f),
+            cardHeightFraction = (prefs[Keys.CARD_HEIGHT_FRACTION] ?: 0.62f).coerceIn(0.35f, 1.0f),
+            widgetPluginEnabled = prefs[Keys.WIDGET_PLUGIN_ENABLED] ?: false,
+            widgetTargetDeckId = prefs[Keys.WIDGET_TARGET_DECK_ID] ?: ""
         )
     }
 
@@ -155,5 +167,28 @@ class UserSettingsRepository(private val context: Context) {
 
     suspend fun setShowCardMetadataOnStudy(enabled: Boolean) {
         context.neuDeckDataStore.edit { it[Keys.SHOW_CARD_META] = enabled }
+    }
+
+    suspend fun setCardWidthFraction(fraction: Float) {
+        context.neuDeckDataStore.edit { it[Keys.CARD_WIDTH_FRACTION] = fraction.coerceIn(0.55f, 1.0f) }
+    }
+
+    suspend fun setCardHeightFraction(fraction: Float) {
+        context.neuDeckDataStore.edit { it[Keys.CARD_HEIGHT_FRACTION] = fraction.coerceIn(0.35f, 1.0f) }
+    }
+
+    suspend fun setCardDimensions(widthFraction: Float, heightFraction: Float) {
+        context.neuDeckDataStore.edit {
+            it[Keys.CARD_WIDTH_FRACTION] = widthFraction.coerceIn(0.55f, 1.0f)
+            it[Keys.CARD_HEIGHT_FRACTION] = heightFraction.coerceIn(0.35f, 1.0f)
+        }
+    }
+
+    suspend fun setWidgetPluginEnabled(enabled: Boolean) {
+        context.neuDeckDataStore.edit { it[Keys.WIDGET_PLUGIN_ENABLED] = enabled }
+    }
+
+    suspend fun setWidgetTargetDeckId(deckId: String) {
+        context.neuDeckDataStore.edit { it[Keys.WIDGET_TARGET_DECK_ID] = deckId }
     }
 }

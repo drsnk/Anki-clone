@@ -49,6 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettings
 import com.example.data.local.MenuBarSide
+import com.example.data.model.DeckWithMetrics
+import com.example.data.model.Flashcard
+import com.example.data.model.ReviewRating
 import com.example.ui.components.NeuButton
 import com.example.ui.components.NeuCard
 import com.example.ui.components.neuExtruded
@@ -63,11 +66,18 @@ import com.example.ui.theme.ThemeStyle
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    decks: List<DeckWithMetrics> = emptyList(),
+    allCards: List<Flashcard> = emptyList(),
     onSetThemeStyle: (ThemeStyle) -> Unit,
     onSetColorMode: (ThemeColorMode) -> Unit,
     onSetHighlightPreset: (HighlightPreset) -> Unit,
     onSetMenuBarSide: (MenuBarSide) -> Unit,
     onResetButtonPositions: () -> Unit,
+    onSetCardDimensions: (Float, Float) -> Unit = { _, _ -> },
+    onSetWidgetPluginEnabled: (Boolean) -> Unit = {},
+    onSetWidgetTargetDeckId: (String) -> Unit = {},
+    onPinWidgetToHomeScreen: () -> Unit = {},
+    onRateCardFromWidgetPreview: (Flashcard, ReviewRating) -> Unit = { _, _ -> },
     onSetNewCardsPerDay: (Int) -> Unit,
     onSetMaxReviewsPerDay: (Int) -> Unit,
     onSetStartingEaseFactor: (Double) -> Unit,
@@ -322,8 +332,30 @@ fun SettingsScreen(
                         onCheckedChange = onSetShowCardMetadata,
                         testTag = "settings_show_meta_switch"
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                    FreeformCardSizeConfigurator(
+                        widthFraction = settings.cardWidthFraction,
+                        heightFraction = settings.cardHeightFraction,
+                        onUpdateDimensions = onSetCardDimensions
+                    )
                 }
             }
+        }
+
+        // 1B. Home Screen Revision Widget Plugin Section
+        item {
+            HomeScreenWidgetPluginSectionCard(
+                pluginEnabled = settings.widgetPluginEnabled,
+                targetDeckId = settings.widgetTargetDeckId,
+                decks = decks,
+                allCards = allCards,
+                onTogglePlugin = onSetWidgetPluginEnabled,
+                onSelectTargetDeckId = onSetWidgetTargetDeckId,
+                onPinWidgetToHomeScreen = onPinWidgetToHomeScreen,
+                onRateCardFromPreview = onRateCardFromWidgetPreview
+            )
         }
 
         // 2. Study Scheduler Section

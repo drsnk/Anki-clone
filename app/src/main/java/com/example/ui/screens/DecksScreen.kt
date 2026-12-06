@@ -809,11 +809,6 @@ private fun NeuDeckTreeNodeCard(
                                 )
                             }
                         }
-                    } else {
-                        NeuPillBadge(
-                            text = ".${node.sourceFormat.uppercase()}",
-                            accentColor = accentColor
-                        )
                     }
                 }
 

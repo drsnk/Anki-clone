@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
+import android.graphics.Shader
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -56,13 +59,125 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalNeuPalette
+import com.example.ui.theme.ThemeColorMode
 import com.example.ui.theme.ThemeStyle
+
+/**
+ * Generates and caches seamless tileable micro-grain material textures for Light (matte stone),
+ * Dark (brushed velvet slate), and Warm (organic parchment fiber) modes.
+ */
+private object NeuMaterialTexture {
+    private const val TILE_SIZE = 96
+    private val paintCache = mutableMapOf<Pair<ThemeColorMode, Boolean>, Paint>()
+
+    private fun hashNoise(x: Int, y: Int, seed: Int): Float {
+        val wx = (x + TILE_SIZE) % TILE_SIZE
+        val wy = (y + TILE_SIZE) % TILE_SIZE
+        var n = wx * 374761393 + wy * 668265263 + seed * 1442695041
+        n = (n xor (n ushr 13)) * 1274126177
+        n = n xor (n ushr 16)
+        return ((n and 0x7FFFFFFF).toFloat() / Int.MAX_VALUE.toFloat()) * 2f - 1f
+    }
+
+    private fun smoothedGrain(x: Int, y: Int, isWarm: Boolean): Float {
+        val center = hashNoise(x, y, 17) * 0.52f
+        val neighbors = (
+            hashNoise(x - 1, y, 17) +
+                hashNoise(x + 1, y, 17) +
+                hashNoise(x, y - 1, 17) +
+                hashNoise(x, y + 1, 17)
+            ) * 0.12f
+        val fiber = if (isWarm) {
+            // Subtle horizontal/diagonal paper-fiber weave for Warm parchment mode
+            (hashNoise(x / 2, y, 53) * 0.22f) + (hashNoise(x, y / 2, 89) * 0.14f)
+        } else {
+            hashNoise((x + y) / 2, (x - y) / 2, 41) * 0.16f
+        }
+        return (center + neighbors + fiber).coerceIn(-1f, 1f)
+    }
+
+    @Synchronized
+    fun paintFor(mode: ThemeColorMode, isGlass: Boolean): Paint {
+        val key = mode to isGlass
+        paintCache[key]?.let { return it }
+
+        val pixels = IntArray(TILE_SIZE * TILE_SIZE)
+        val isWarm = mode == ThemeColorMode.WARM
+        val isDark = mode == ThemeColorMode.DARK
+
+        // Mild, eye-friendly grain intensity (3% to 5.5% max alpha)
+        val maxLightAlpha = when {
+            isDark && isGlass -> 13
+            isDark -> 11
+            isWarm -> 15
+            else -> 14
+        }
+        val maxDarkAlpha = when {
+            isDark -> 15
+            isWarm -> 13
+            else -> 11
+        }
+
+        val lightRgb = when (mode) {
+            ThemeColorMode.LIGHT -> 0xFFFFFF
+            ThemeColorMode.DARK -> 0xB8C7DC
+            ThemeColorMode.WARM -> 0xFFF9EE
+        }
+        val darkRgb = when (mode) {
+            ThemeColorMode.LIGHT -> 0x4E5B6E
+            ThemeColorMode.DARK -> 0x05070A
+            ThemeColorMode.WARM -> 0x5E4B38
+        }
+
+        for (y in 0 until TILE_SIZE) {
+            for (x in 0 until TILE_SIZE) {
+                val g = smoothedGrain(x, y, isWarm)
+                val argb = if (g >= 0f) {
+                    val a = (g * maxLightAlpha).toInt().coerceIn(0, 255)
+                    (a shl 24) or lightRgb
+                } else {
+                    val a = (-g * maxDarkAlpha).toInt().coerceIn(0, 255)
+                    (a shl 24) or darkRgb
+                }
+                pixels[y * TILE_SIZE + x] = argb
+            }
+        }
+
+        val bitmap = Bitmap.createBitmap(pixels, TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888)
+        val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        val paint = Paint().apply {
+            asFrameworkPaint().apply {
+                isAntiAlias = true
+                isFilterBitmap = true
+                this.shader = shader
+            }
+        }
+        paintCache[key] = paint
+        return paint
+    }
+}
+
+/**
+ * Applies the mild tactile material grain to the root background canvas so cards, wells,
+ * and background share one unified material texture.
+ */
+fun Modifier.neuCanvasTexture(): Modifier = composed {
+    val palette = LocalNeuPalette.current
+    val isGlass = palette.style == ThemeStyle.GLASSMORPHIC
+    this.drawBehind {
+        val texturePaint = NeuMaterialTexture.paintFor(palette.colorMode, isGlass)
+        drawIntoCanvas { canvas ->
+            canvas.drawRect(0f, 0f, size.width, size.height, texturePaint)
+        }
+    }
+}
 
 /**
  * Fluid emergent surface modifier:
  * - In Neuromorphic mode, uses the exact same base hue as the canvas with zero hard border and wide,
- *   diffused dual-sided shadows so cards emerge like a continuous fluid from the background.
- * - In Glassmorphic mode, blends a soft translucent frosted layer seamlessly from the canvas hue.
+ *   diffused dual-sided shadows plus a mild tactile material grain so cards emerge like a continuous
+ *   sculpted surface from the background.
+ * - In Glassmorphic mode, blends a soft translucent frosted layer with fine frosted micro-texture.
  */
 fun Modifier.neuExtruded(
     cornerRadius: Dp = 22.dp,
@@ -119,6 +234,21 @@ fun Modifier.neuExtruded(
                 ),
                 shape = shape
             )
+            .drawBehind {
+                val radiusPx = cornerRadius.toPx()
+                val texturePaint = NeuMaterialTexture.paintFor(palette.colorMode, true)
+                drawIntoCanvas { canvas ->
+                    canvas.drawRoundRect(
+                        left = 0f,
+                        top = 0f,
+                        right = size.width,
+                        bottom = size.height,
+                        radiusX = radiusPx,
+                        radiusY = radiusPx,
+                        paint = texturePaint
+                    )
+                }
+            }
             .border(
                 width = 0.6.dp,
                 brush = Brush.linearGradient(
@@ -186,12 +316,27 @@ fun Modifier.neuExtruded(
                 ),
                 shape = shape
             )
+            .drawBehind {
+                val radiusPx = cornerRadius.toPx()
+                val texturePaint = NeuMaterialTexture.paintFor(palette.colorMode, false)
+                drawIntoCanvas { canvas ->
+                    canvas.drawRoundRect(
+                        left = 0f,
+                        top = 0f,
+                        right = size.width,
+                        bottom = size.height,
+                        radiusX = radiusPx,
+                        radiusY = radiusPx,
+                        paint = texturePaint
+                    )
+                }
+            }
     }
 }
 
 /**
  * Carved indented well modifier used for all buttons, rail tiles, pills, text fields, and recessed wells
- * so interactive elements sit pressed into the continuous fluid surface.
+ * so interactive elements sit pressed into the continuous textured fluid surface.
  */
 fun Modifier.neuInset(
     cornerRadius: Dp = 18.dp,
@@ -210,6 +355,21 @@ fun Modifier.neuInset(
         this
             .clip(shape)
             .background(fill.copy(alpha = wellAlpha), shape)
+            .drawBehind {
+                val radiusPx = cornerRadius.toPx()
+                val texturePaint = NeuMaterialTexture.paintFor(palette.colorMode, true)
+                drawIntoCanvas { canvas ->
+                    canvas.drawRoundRect(
+                        left = 0f,
+                        top = 0f,
+                        right = size.width,
+                        bottom = size.height,
+                        radiusX = radiusPx,
+                        radiusY = radiusPx,
+                        paint = texturePaint
+                    )
+                }
+            }
             .border(
                 width = 0.7.dp,
                 brush = Brush.linearGradient(
@@ -226,6 +386,21 @@ fun Modifier.neuInset(
         this
             .clip(shape)
             .background(fill, shape)
+            .drawBehind {
+                val radiusPx = cornerRadius.toPx()
+                val texturePaint = NeuMaterialTexture.paintFor(palette.colorMode, false)
+                drawIntoCanvas { canvas ->
+                    canvas.drawRoundRect(
+                        left = 0f,
+                        top = 0f,
+                        right = size.width,
+                        bottom = size.height,
+                        radiusX = radiusPx,
+                        radiusY = radiusPx,
+                        paint = texturePaint
+                    )
+                }
+            }
             .drawWithContent {
                 drawContent()
                 val depthPx = (depth * 0.78f).toPx()

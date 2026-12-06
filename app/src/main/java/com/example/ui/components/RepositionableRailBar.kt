@@ -65,7 +65,7 @@ data class RailButtonSpec(
     val selected: Boolean = false,
     val accentColor: Color? = null,
     val badgeText: String? = null,
-    val showLabel: Boolean = true,
+    val showLabel: Boolean = false,
     val testTag: String,
     val onClick: () -> Unit
 )
@@ -78,6 +78,7 @@ fun RepositionableRailBar(
     onSwitchSide: (MenuBarSide) -> Unit,
     onUpdateVerticalBias: (Float) -> Unit,
     onReorderItems: (List<String>) -> Unit,
+    secondaryItems: List<RailButtonSpec> = emptyList(),
     railTestTag: String = "vertical_menu_bar",
     modifier: Modifier = Modifier
 ) {
@@ -94,7 +95,7 @@ fun RepositionableRailBar(
     var pillHeightPx by remember { mutableIntStateOf(0) }
 
     val density = LocalDensity.current
-    val itemSlotHeightPx = with(density) { 56.dp.toPx() }
+    val itemSlotHeightPx = with(density) { 52.dp.toPx() }
     val horizontalSwitchThresholdPx = with(density) { 38.dp.toPx() }
 
     BoxWithConstraints(
@@ -118,111 +119,154 @@ fun RepositionableRailBar(
                 .fillMaxWidth()
                 .offset { IntOffset(0, topOffsetPx) }
                 .onSizeChanged { pillHeightPx = it.height }
-                .neuExtruded(cornerRadius = 20.dp, elevation = 5.dp, blurRadius = 11.dp)
-                .padding(vertical = 8.dp, horizontal = 4.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Compact Pill Drag Handle: drag vertically to reposition bar, drag horizontally or tap to switch Left/Right side
-            Box(
+            // Primary Menubar Section
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(bounded = true),
-                        onClick = {
-                            val nextSide = if (currentSide == MenuBarSide.LEFT) MenuBarSide.RIGHT else MenuBarSide.LEFT
-                            currentOnSwitchSide(nextSide)
+                    .neuExtruded(cornerRadius = 20.dp, elevation = 5.dp, blurRadius = 11.dp)
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Compact Pill Drag Handle: drag vertically to reposition bar, drag horizontally or tap to switch Left/Right side
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = true),
+                            onClick = {
+                                val nextSide = if (currentSide == MenuBarSide.LEFT) MenuBarSide.RIGHT else MenuBarSide.LEFT
+                                currentOnSwitchSide(nextSide)
+                            }
+                        )
+                        .pointerInput(Unit) {
+                            var totalDx = 0f
+                            var startBias = currentBias
+                            var accumDy = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    totalDx = 0f
+                                    accumDy = 0f
+                                    startBias = currentBias
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalDx += dragAmount.x
+                                    accumDy += dragAmount.y
+                                    val range = (containerHeightPx - pillHeightPx).coerceAtLeast(120f)
+                                    val updatedBias = (startBias + (accumDy / range)).coerceIn(0f, 1f)
+                                    currentOnUpdateBias(updatedBias)
+
+                                    if (currentSide == MenuBarSide.LEFT && totalDx > horizontalSwitchThresholdPx) {
+                                        currentOnSwitchSide(MenuBarSide.RIGHT)
+                                        totalDx = 0f
+                                    } else if (currentSide == MenuBarSide.RIGHT && totalDx < -horizontalSwitchThresholdPx) {
+                                        currentOnSwitchSide(MenuBarSide.LEFT)
+                                        totalDx = 0f
+                                    }
+                                }
+                            )
+                        }
+                        .testTag("rail_drag_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(22.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                    )
+                }
+
+                items.forEach { item ->
+                    val isDraggingThis = draggedItemId == item.id
+                    RailButtonTile(
+                        item = item,
+                        isBeingDragged = isDraggingThis,
+                        dragTranslationY = if (isDraggingThis) dragOffsetY else 0f,
+                        onStartDrag = {
+                            draggedItemId = item.id
+                            dragOffsetY = 0f
+                            dragOffsetX = 0f
+                        },
+                        onDragDelta = { dx, dy ->
+                            if (draggedItemId != item.id) return@RailButtonTile
+                            dragOffsetY += dy
+                            dragOffsetX += dx
+
+                            if (currentSide == MenuBarSide.LEFT && dragOffsetX > horizontalSwitchThresholdPx * 1.3f) {
+                                currentOnSwitchSide(MenuBarSide.RIGHT)
+                                dragOffsetX = 0f
+                            } else if (currentSide == MenuBarSide.RIGHT && dragOffsetX < -horizontalSwitchThresholdPx * 1.3f) {
+                                currentOnSwitchSide(MenuBarSide.LEFT)
+                                dragOffsetX = 0f
+                            }
+
+                            val list = currentItems.map { it.id }.toMutableList()
+                            val currentIndex = list.indexOf(item.id)
+                            if (currentIndex != -1) {
+                                val slotShift = (dragOffsetY / itemSlotHeightPx).toInt()
+                                if (slotShift != 0) {
+                                    val targetIndex = (currentIndex + slotShift).coerceIn(0, list.lastIndex)
+                                    if (targetIndex != currentIndex) {
+                                        val moved = list.removeAt(currentIndex)
+                                        list.add(targetIndex, moved)
+                                        currentOnReorder(list)
+                                        dragOffsetY -= (targetIndex - currentIndex) * itemSlotHeightPx
+                                    }
+                                }
+                            }
+                        },
+                        onEndDrag = {
+                            draggedItemId = null
+                            dragOffsetY = 0f
+                            dragOffsetX = 0f
                         }
                     )
-                    .pointerInput(Unit) {
-                        var totalDx = 0f
-                        var startBias = currentBias
-                        var accumDy = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                totalDx = 0f
-                                accumDy = 0f
-                                startBias = currentBias
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDx += dragAmount.x
-                                accumDy += dragAmount.y
-                                val range = (containerHeightPx - pillHeightPx).coerceAtLeast(120f)
-                                val updatedBias = (startBias + (accumDy / range)).coerceIn(0f, 1f)
-                                currentOnUpdateBias(updatedBias)
+                }
+            }
 
-                                if (currentSide == MenuBarSide.LEFT && totalDx > horizontalSwitchThresholdPx) {
+            // Dedicated Search & Add Section aligned with the menubar alignment and size
+            if (secondaryItems.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neuExtruded(cornerRadius = 20.dp, elevation = 5.dp, blurRadius = 11.dp)
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .testTag("rail_secondary_section"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    secondaryItems.forEach { item ->
+                        RailButtonTile(
+                            item = item,
+                            isBeingDragged = false,
+                            dragTranslationY = 0f,
+                            onStartDrag = {},
+                            onDragDelta = { dx, _ ->
+                                dragOffsetX += dx
+                                if (currentSide == MenuBarSide.LEFT && dragOffsetX > horizontalSwitchThresholdPx * 1.3f) {
                                     currentOnSwitchSide(MenuBarSide.RIGHT)
-                                    totalDx = 0f
-                                } else if (currentSide == MenuBarSide.RIGHT && totalDx < -horizontalSwitchThresholdPx) {
+                                    dragOffsetX = 0f
+                                } else if (currentSide == MenuBarSide.RIGHT && dragOffsetX < -horizontalSwitchThresholdPx * 1.3f) {
                                     currentOnSwitchSide(MenuBarSide.LEFT)
-                                    totalDx = 0f
+                                    dragOffsetX = 0f
                                 }
+                            },
+                            onEndDrag = {
+                                dragOffsetX = 0f
                             }
                         )
                     }
-                    .testTag("rail_drag_handle"),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(22.dp)
-                        .height(3.5.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                )
-            }
-
-            items.forEach { item ->
-                val isDraggingThis = draggedItemId == item.id
-                RailButtonTile(
-                    item = item,
-                    isBeingDragged = isDraggingThis,
-                    dragTranslationY = if (isDraggingThis) dragOffsetY else 0f,
-                    onStartDrag = {
-                        draggedItemId = item.id
-                        dragOffsetY = 0f
-                        dragOffsetX = 0f
-                    },
-                    onDragDelta = { dx, dy ->
-                        if (draggedItemId != item.id) return@RailButtonTile
-                        dragOffsetY += dy
-                        dragOffsetX += dx
-
-                        if (currentSide == MenuBarSide.LEFT && dragOffsetX > horizontalSwitchThresholdPx * 1.3f) {
-                            currentOnSwitchSide(MenuBarSide.RIGHT)
-                            dragOffsetX = 0f
-                        } else if (currentSide == MenuBarSide.RIGHT && dragOffsetX < -horizontalSwitchThresholdPx * 1.3f) {
-                            currentOnSwitchSide(MenuBarSide.LEFT)
-                            dragOffsetX = 0f
-                        }
-
-                        val list = currentItems.map { it.id }.toMutableList()
-                        val currentIndex = list.indexOf(item.id)
-                        if (currentIndex != -1) {
-                            val slotShift = (dragOffsetY / itemSlotHeightPx).toInt()
-                            if (slotShift != 0) {
-                                val targetIndex = (currentIndex + slotShift).coerceIn(0, list.lastIndex)
-                                if (targetIndex != currentIndex) {
-                                    val moved = list.removeAt(currentIndex)
-                                    list.add(targetIndex, moved)
-                                    currentOnReorder(list)
-                                    dragOffsetY -= (targetIndex - currentIndex) * itemSlotHeightPx
-                                }
-                            }
-                        }
-                    },
-                    onEndDrag = {
-                        draggedItemId = null
-                        dragOffsetY = 0f
-                        dragOffsetX = 0f
-                    }
-                )
+                }
             }
         }
     }

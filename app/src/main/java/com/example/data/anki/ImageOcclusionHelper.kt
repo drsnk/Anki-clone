@@ -1,5 +1,7 @@
 package com.example.data.anki
 
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -61,6 +63,60 @@ object ImageOcclusionHelper {
 
     fun isImageOcclusionSyntax(text: String): Boolean =
         containsAnkiOcclusionSyntax(text)
+
+    /**
+     * Computes the true width-to-height aspect ratio of an image file (raster or SVG),
+     * accounting for EXIF rotation so card images fit the full card width while preserving
+     * their exact native proportions.
+     */
+    fun resolveImageAspectRatio(file: File?): Float? {
+        if (file == null || !file.exists()) return null
+        return try {
+            if (file.name.endsWith(".svg", ignoreCase = true)) {
+                val content = file.readText(Charsets.UTF_8)
+                val vb = SVG_VIEWBOX_REGEX.find(content)
+                val w = vb?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                    ?: SVG_WIDTH_REGEX.find(content)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                val h = vb?.groupValues?.getOrNull(2)?.toFloatOrNull()
+                    ?: SVG_HEIGHT_REGEX.find(content)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                if (w != null && h != null && w > 0f && h > 0f) {
+                    (w / h).coerceIn(0.1f, 10f)
+                } else {
+                    null
+                }
+            } else {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                var w = opts.outWidth
+                var h = opts.outHeight
+                if (w > 0 && h > 0) {
+                    try {
+                        val exif = ExifInterface(file.absolutePath)
+                        val orientation = exif.getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )
+                        if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                        ) {
+                            val tmp = w
+                            w = h
+                            h = tmp
+                        }
+                    } catch (_: Exception) {
+                        // Ignore EXIF read failures on non-JPEG formats
+                    }
+                    (w.toFloat() / h.toFloat()).coerceIn(0.1f, 10f)
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Parses `front` text of an `image_occlusion` card into its clean human-readable prompt header,

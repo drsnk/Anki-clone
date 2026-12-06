@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">NeuDeck</string>
+    <string name="widget_description">Revise flashcards directly on your home screen with zero background polling.</string>
 </resources>

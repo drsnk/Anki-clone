@@ -100,6 +100,8 @@ fun StudySessionScreen(
     session: StudySessionUiState,
     flipAnimationMs: Int = 380,
     showCardMetadata: Boolean = true,
+    cardWidthFraction: Float = 0.94f,
+    cardHeightFraction: Float = 0.62f,
     menuBarSide: MenuBarSide = MenuBarSide.LEFT,
     menuBarVerticalBias: Float = 0.35f,
     studyButtonOrder: List<String> = listOf("back", "flip", "again", "hard", "good", "easy"),
@@ -248,7 +250,8 @@ fun StudySessionScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
                     Neu3DFlipFlashcard(
                         card = currentCard,
@@ -257,7 +260,9 @@ fun StudySessionScreen(
                         showCardMetadata = showCardMetadata,
                         resolveMediaFile = resolveMediaFile,
                         onFlip = onFlipCard,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxWidth(cardWidthFraction.coerceIn(0.55f, 1.0f))
+                            .fillMaxHeight(cardHeightFraction.coerceIn(0.35f, 1.0f))
                     )
                 }
             }
@@ -426,14 +431,23 @@ private fun Neu3DFlipFlashcard(
                         Spacer(modifier = Modifier.height(14.dp))
                         card.mediaFiles.forEach { mediaName ->
                             val file = resolveMediaFile(mediaName)
-                            if (file != null) {
+                            if (file != null && file.exists()) {
+                                val aspectRatio = remember(file.absolutePath) {
+                                    ImageOcclusionHelper.resolveImageAspectRatio(file)
+                                }
                                 AsyncImage(
                                     model = file,
                                     contentDescription = mediaName,
-                                    contentScale = ContentScale.Fit,
+                                    contentScale = ContentScale.FillWidth,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 200.dp)
+                                        .let { baseMod ->
+                                            if (aspectRatio != null && aspectRatio > 0f) {
+                                                baseMod.aspectRatio(aspectRatio)
+                                            } else {
+                                                baseMod
+                                            }
+                                        }
                                         .clip(RoundedCornerShape(16.dp))
                                         .padding(vertical = 4.dp)
                                 )
@@ -556,17 +570,7 @@ private fun ImageOcclusionStudyContent(
     }
 
     val imageAspectRatio = remember(baseImageFile?.absolutePath) {
-        if (baseImageFile != null && baseImageFile.exists()) {
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(baseImageFile.absolutePath, opts)
-            if (opts.outWidth > 0 && opts.outHeight > 0) {
-                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.45f, 2.4f)
-            } else {
-                1.33f
-            }
-        } else {
-            1.33f
-        }
+        ImageOcclusionHelper.resolveImageAspectRatio(baseImageFile) ?: 1.33f
     }
 
     // Track per-mask manual peek state so user can tap individual masks to peek/hide
@@ -606,7 +610,7 @@ private fun ImageOcclusionStudyContent(
                 AsyncImage(
                     model = baseImageFile,
                     contentDescription = parsedIo.headerPrompt,
-                    contentScale = ContentScale.FillBounds,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -670,7 +674,7 @@ private fun ImageOcclusionStudyContent(
                         AsyncImage(
                             model = activeRasterMask,
                             contentDescription = "Occlusion Mask",
-                            contentScale = ContentScale.FillBounds,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

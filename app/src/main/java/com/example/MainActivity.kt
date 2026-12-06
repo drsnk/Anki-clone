@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
@@ -47,7 +48,9 @@ import com.example.data.local.MenuBarSide
 import com.example.ui.NeuDeckViewModel
 import com.example.ui.components.RailButtonSpec
 import com.example.ui.components.RepositionableRailBar
+import com.example.ui.components.neuCanvasTexture
 import com.example.ui.screens.CardBrowserScreen
+import com.example.ui.screens.CustomStudyDialog
 import com.example.ui.screens.DecksScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatsScreen
@@ -108,6 +111,7 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
 
     var currentTab by rememberSaveable { mutableStateOf(NeuDeckTab.DECKS) }
     var showCreateDeckDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomStudyDialog by rememberSaveable { mutableStateOf(false) }
     var isDeckSearchVisible by rememberSaveable { mutableStateOf(false) }
 
     val totalDueCount = remember(allDecks) { allDecks.sumOf { it.totalDueNow } }
@@ -152,50 +156,47 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
 
     val palette = LocalNeuPalette.current
 
-    val navSpecsById = remember(
-        currentTab,
-        totalDueCount,
-        allCards.size,
-        showCreateDeckDialog,
-        isDeckSearchVisible,
-        deckSearchQuery
-    ) {
-        val tabSpecs = NeuDeckTab.entries.associate { tab ->
+    val navSpecsById = remember(currentTab) {
+        NeuDeckTab.entries.associate { tab ->
             val isSelected = currentTab == tab
-            val badgeText = when (tab) {
-                NeuDeckTab.DECKS -> if (totalDueCount > 0) totalDueCount.toString() else null
-                NeuDeckTab.BROWSER -> if (allCards.isNotEmpty()) allCards.size.toString() else null
-                NeuDeckTab.STATS, NeuDeckTab.SETTINGS -> null
-            }
             tab.route to RailButtonSpec(
                 id = tab.route,
                 label = tab.label,
                 icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
                 selected = isSelected,
-                badgeText = badgeText,
+                showLabel = false,
                 testTag = "nav_tab_${tab.route}",
                 onClick = { currentTab = tab }
             )
         }
+    }
 
+    val secondaryActionItems = remember(
+        currentTab,
+        showCreateDeckDialog,
+        showCustomStudyDialog,
+        isDeckSearchVisible,
+        deckSearchQuery
+    ) {
         val searchActive = isDeckSearchVisible || deckSearchQuery.isNotBlank()
-        val actionSpecs = mapOf(
-            "add_deck" to RailButtonSpec(
-                id = "add_deck",
-                label = "Add",
-                icon = Icons.Filled.Add,
-                selected = showCreateDeckDialog,
-                testTag = "create_deck_button",
+        listOf(
+            RailButtonSpec(
+                id = "custom_study",
+                label = "Study",
+                icon = Icons.Filled.PlayArrow,
+                selected = showCustomStudyDialog,
+                showLabel = false,
+                testTag = "custom_study_button",
                 onClick = {
-                    currentTab = NeuDeckTab.DECKS
-                    showCreateDeckDialog = true
+                    showCustomStudyDialog = true
                 }
             ),
-            "search" to RailButtonSpec(
+            RailButtonSpec(
                 id = "search",
                 label = "Search",
                 icon = if (searchActive) Icons.Filled.Search else Icons.Outlined.Search,
                 selected = searchActive,
+                showLabel = false,
                 testTag = "nav_tab_search",
                 onClick = {
                     if (currentTab != NeuDeckTab.DECKS) {
@@ -209,10 +210,20 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                         }
                     }
                 }
+            ),
+            RailButtonSpec(
+                id = "add_deck",
+                label = "Add",
+                icon = Icons.Filled.Add,
+                selected = showCreateDeckDialog,
+                showLabel = false,
+                testTag = "create_deck_button",
+                onClick = {
+                    currentTab = NeuDeckTab.DECKS
+                    showCreateDeckDialog = true
+                }
             )
         )
-
-        tabSpecs + actionSpecs
     }
 
     val orderedNavItems = remember(settings.menuButtonOrder, navSpecsById) {
@@ -224,6 +235,7 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas)
+            .neuCanvasTexture()
             .drawBehind {
                 if (palette.style == ThemeStyle.GLASSMORPHIC) {
                     drawRect(
@@ -252,6 +264,8 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 session = activeSession,
                 flipAnimationMs = settings.flipAnimationMs,
                 showCardMetadata = settings.showCardMetadataOnStudy,
+                cardWidthFraction = settings.cardWidthFraction,
+                cardHeightFraction = settings.cardHeightFraction,
                 menuBarSide = settings.menuBarSide,
                 menuBarVerticalBias = settings.menuBarVerticalBias,
                 studyButtonOrder = settings.studyButtonOrder,
@@ -283,6 +297,7 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 if (settings.menuBarSide == MenuBarSide.LEFT) {
                     RepositionableRailBar(
                         items = orderedNavItems,
+                        secondaryItems = secondaryActionItems,
                         side = settings.menuBarSide,
                         verticalBias = settings.menuBarVerticalBias,
                         onSwitchSide = viewModel::setMenuBarSide,
@@ -359,11 +374,18 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
 
                         NeuDeckTab.SETTINGS -> SettingsScreen(
                             settings = settings,
+                            decks = allDecks,
+                            allCards = allCards,
                             onSetThemeStyle = viewModel::setThemeStyle,
                             onSetColorMode = viewModel::setColorMode,
                             onSetHighlightPreset = viewModel::setHighlightPreset,
                             onSetMenuBarSide = viewModel::setMenuBarSide,
                             onResetButtonPositions = viewModel::resetButtonPositions,
+                            onSetCardDimensions = viewModel::setCardDimensions,
+                            onSetWidgetPluginEnabled = viewModel::setWidgetPluginEnabled,
+                            onSetWidgetTargetDeckId = viewModel::setWidgetTargetDeckId,
+                            onPinWidgetToHomeScreen = viewModel::requestPinHomeWidget,
+                            onRateCardFromWidgetPreview = viewModel::rateCardFromWidgetPreview,
                             onSetNewCardsPerDay = viewModel::setNewCardsPerDayLimit,
                             onSetMaxReviewsPerDay = viewModel::setMaxReviewsPerDayLimit,
                             onSetStartingEaseFactor = viewModel::setStartingEaseFactor,
@@ -389,6 +411,7 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                 if (settings.menuBarSide == MenuBarSide.RIGHT) {
                     RepositionableRailBar(
                         items = orderedNavItems,
+                        secondaryItems = secondaryActionItems,
                         side = settings.menuBarSide,
                         verticalBias = settings.menuBarVerticalBias,
                         onSwitchSide = viewModel::setMenuBarSide,
@@ -398,6 +421,18 @@ fun NeuDeckApp(viewModel: NeuDeckViewModel) {
                     )
                 }
             }
+        }
+
+        if (showCustomStudyDialog) {
+            CustomStudyDialog(
+                decks = allDecks,
+                allCards = allCards,
+                onDismiss = { showCustomStudyDialog = false },
+                onStartCustomStudy = { config ->
+                    showCustomStudyDialog = false
+                    viewModel.startCustomStudySession(config)
+                }
+            )
         }
     }
 }
